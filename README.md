@@ -1,0 +1,80 @@
+# porchlight
+
+Read-only access to your own Blink cameras, for you and your AI agent.
+
+    $ porchlight cameras
+    CAMERA                  KIND    MOTION  BATTERY  TEMP  LAST UPDATE
+    maple-house/front-door  camera  on      ok       61 F  2026-01-10T18:00:00+00:00
+    maple-house/back-yard   camera  on      low      58 F  2026-01-10T17:40:00+00:00
+    (2 cameras, read just now from blink)
+
+**Unofficial.** porchlight is not affiliated with, endorsed by or supported
+by Blink or Amazon. Blink publishes no public API. porchlight uses the
+private one the Blink app uses, through the open-source
+[blinkpy](https://github.com/fronzbot/blinkpy) library. Blink can change or
+block it at any time, and using it may be against Blink's terms: read them
+and decide for yourself.
+
+**Early.** Version 0.0.1 lists cameras and shows status. Snapshots and
+clips are not built yet. It has been tested against a mock of Blink's
+servers, and not yet against a real account.
+
+## Try it with no account
+
+    uvx --from git+https://github.com/AaronRoeF/porchlight porchlight demo
+
+This serves invented cameras from your own machine. Nothing is sent to
+Blink.
+
+## Use it with your account
+
+    uv tool install git+https://github.com/AaronRoeF/porchlight
+    porchlight login       # you type your email, password and PIN
+    porchlight cameras
+    porchlight status
+    porchlight logout
+
+## Give it to your agent
+
+    porchlight mcp --print-config     # a block for your MCP client's config
+    porchlight mcp --demo             # the same server, on invented cameras
+
+Two tools, both read-only: `blink_list_cameras` and `blink_get_status`.
+Every answer says how old it is.
+
+## What it will not do
+
+- **Arm, disarm, delete or change a setting.** Every request is checked
+  against a short list in [`src/porchlight/wire.py`](src/porchlight/wire.py)
+  before a connection opens. Today the list has three entries: refresh the
+  token, look up the account's region, read the home screen. A test calls
+  every request blinkpy can build and fails if one is not classified.
+- **Keep your password.** `login` reads it from the keyboard, sends it to
+  Blink's sign-in page once, and keeps it nowhere. It refuses to run unless
+  a person is at a terminal, so an agent cannot sign in for you. A test
+  searches the saved record, every file, the output and the logs for it.
+- **Poll.** There is no background process. Calls are spaced at least two
+  seconds apart and capped at 120 an hour across every porchlight process
+  on the machine.
+
+## What it does not protect
+
+- The saved sign-in is a token for your whole Blink account. It lives in
+  your operating system's secret store (the macOS Keychain, or the Secret
+  Service on a Linux desktop). Any program running as you that can read
+  that store can use the token for anything Blink's servers allow,
+  including what porchlight refuses to do.
+- Camera names, armed state and battery levels are sent to whatever AI
+  model your agent uses when it calls the tools.
+- `logout` removes the sign-in from your machine. It does not yet end the
+  session on Blink's side; remove the device in the Blink app to do that.
+
+## Develop
+
+    uv venv && uv pip install -e '.[dev]'
+    .venv/bin/pytest
+
+The tests run the real blinkpy against a mock on loopback and fail on any
+connection that leaves the machine.
+
+MIT licence.

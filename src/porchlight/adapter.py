@@ -1,0 +1,180 @@
+"""The adapter: the only file in porchlight that imports blinkpy.
+
+It uses blinkpy for what blinkpy knows (Blink's addresses, headers and
+request shapes) and does the rest itself, because blinkpy's own start-up
+does more than porchlight permits: it falls back to a password sign-in when
+a token refresh fails, keeps the password in its record, and commands the
+Sync Module while refreshing. None of that is reachable from here, and the
+wire list would refuse it anyway.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+from typing import Awaitable, Callable
+
+from aiohttp import ClientError
+from blinkpy import api
+from blinkpy.auth import Auth
+from blinkpy.blinkpy import Blink
+from blinkpy.helpers.constants import TIER_ENDPOINT
+from blinkpy.helpers.pkce import generate_pkce_pair
+from blinkpy.helpers.util import BlinkURLHandler
+
+from .errors import BlinkChanged, BlinkUnreachable, NotSignedIn, PorchlightError
+
+# blinkpy logs request addresses and, on a failed sign-in, part of Blink's
+# answer. None of it is porchlight's to print or keep.
+_log = logging.getLogger("blinkpy")
+_log.addHandler(logging.NullHandler())
+_log.propagate = False
+_log.setLevel(logging.CRITICAL + 1)
+
+# What a sign-in record may hold. There is no password field.
+RECORD_KEYS = (
+    "username", "refresh_token", "hardware_id", "token", "expires_in",
+    "expiration_date", "host", "region_id", "client_id", "account_id", "user_id",
+)
+REFRESH_MARGIN_SECONDS = 120
+_NEVER = 2**40  # far-future timestamp shown to blinkpy only
+
+
+def clean_record(record: dict) -> dict:
+    return {key: record.get(key) for key in RECORD_KEYS if record.get(key) is not None}
+
+
+class BlinkAdapter:
+    def __init__(self, record: dict, session, *, on_record: Callable[[dict], None] | None = None):
+        record = clean_record(record or {})
+        if not record.get("refresh_token") or not record.get("hardware_id"):
+            raise NotSignedIn()
+        self._session = session
+        self._on_record = on_record
+        self._auth = Auth(dict(record), no_prompt=True, session=session)
+        # porchlight decides when to refresh. blinkpy's own mid-request refresh
+        # uses the older password-era route, so it is kept permanently asleep.
+        self._expires_at = float(record.get("expiration_date") or 0)
+        self._auth.expiration_date = _NEVER
+        self._blink = Blink(session=session)
+        self._blink.auth = self._auth
+
+    def record(self) -> dict:
+        auth = self._auth
+        return clean_record({
+            "username": auth.data.get("username"),
+            "refresh_token": auth.refresh_token, "hardware_id": auth.hardware_id,
+            "token": auth.token, "expires_in": auth.expires_in,
+            "expiration_date": self._expires_at or None, "host": auth.host,
+            "region_id": auth.region_id, "client_id": auth.client_id,
+            "account_id": auth.account_id, "user_id": auth.user_id,
+        })
+
+    async def ready(self) -> None:
+        """Hold a fresh token and know the account's region. Never signs in."""
+        auth = self._auth
+        if not auth.token or self._expires_at - time.time() < REFRESH_MARGIN_SECONDS:
+            try:
+                data = await api.oauth_refresh_token(auth, auth.refresh_token, auth.hardware_id)
+            except PorchlightError:
+                raise
+            except (ClientError, asyncio.TimeoutError, TimeoutError, OSError) as error:
+                raise BlinkUnreachable() from error
+            except ValueError as error:
+                raise BlinkChanged("Blink's token answer was not readable.") from error
+            if not isinstance(data, dict) or not data.get("access_token"):
+                raise NotSignedIn("Blink refused the saved sign-in; it has expired or been revoked.")
+            auth.token = data["access_token"]
+            auth.refresh_token = data.get("refresh_token") or auth.refresh_token
+            auth.expires_in = data.get("expires_in", 3600)
+            self._expires_at = time.time() + float(auth.expires_in)
+            self._save()  # refresh tokens rotate: save before anything else can fail
+        if not auth.region_id or not auth.account_id:
+            tier = await api.request_tier(auth, TIER_ENDPOINT)
+            if not isinstance(tier, dict) or "tier" not in tier or "account_id" not in tier:
+                raise BlinkUnreachable("Blink did not return the account's region.")
+            auth.tier_info = tier
+            auth.extract_tier_info()
+            self._save()
+        if self._blink.urls is None:
+            self._blink.urls = BlinkURLHandler(auth.region_id)
+
+    def _save(self) -> None:
+        if self._on_record is not None:
+            self._on_record(self.record())
+
+    async def homescreen(self) -> dict:
+        """One read of the account's home screen: networks, Sync Modules, cameras."""
+        await self.ready()
+        response = await api.request_homescreen(self._blink, force=True)
+        if response is None:
+            raise BlinkUnreachable()
+        status = getattr(response, "status", None)
+        if status == 401:
+            raise NotSignedIn("Blink refused the saved sign-in.")
+        if status == 429 or (isinstance(status, int) and status >= 500):
+            raise BlinkUnreachable(f"Blink answered {status}.")
+        if status != 200:
+            raise BlinkChanged(f"Blink answered {status} to the home screen request.")
+        try:
+            body = await response.json()
+        except (ValueError, ClientError) as error:
+            raise BlinkChanged("Blink's home screen answer was not readable.") from error
+        if not isinstance(body, dict) or not isinstance(body.get("networks"), list):
+            raise BlinkChanged("Blink's home screen answer has no list of networks.")
+        return body
+
+
+class SignInFailed(PorchlightError):
+    """Blink did not accept the sign-in."""
+
+    code = "sign_in_failed"
+    fix = "Check the email, password and PIN, then run `porchlight login` again."
+
+
+async def sign_in(session, email: str, password: str,
+                  ask_pin: Callable[[], Awaitable[str]]) -> dict:
+    """One interactive sign-in. Returns a record of tokens; the password is
+    sent once to Blink's sign-in page and is not kept, returned or logged."""
+    auth = Auth({"username": email}, no_prompt=True, session=session)
+    auth.expiration_date = _NEVER
+    hardware_id = str(uuid.uuid4()).upper()
+    verifier, challenge = generate_pkce_pair()
+    try:
+        if not await api.oauth_authorize_request(auth, hardware_id, challenge):
+            raise SignInFailed("Blink's sign-in page did not open.", fix="Try again later.")
+        csrf = await api.oauth_get_signin_page(auth)
+        if not csrf:
+            raise BlinkChanged("Blink's sign-in page is not in the shape porchlight knows.")
+        outcome = await api.oauth_signin(auth, email, password, csrf)
+        del password
+        if outcome == "2FA_REQUIRED":
+            pin = (await ask_pin()).strip()
+            if not await api.oauth_verify_2fa(auth, csrf, pin):
+                raise SignInFailed("Blink did not accept the PIN.")
+        elif outcome != "SUCCESS":
+            raise SignInFailed("Blink did not accept the email and password.")
+        code = await api.oauth_get_authorization_code(auth)
+        if not code:
+            raise BlinkChanged("Blink signed in but gave no authorisation code.")
+        tokens = await api.oauth_exchange_code_for_token(auth, code, verifier, hardware_id)
+    except PorchlightError:
+        raise
+    except (ClientError, asyncio.TimeoutError, TimeoutError, OSError) as error:
+        raise BlinkUnreachable() from error
+    if not isinstance(tokens, dict) or not tokens.get("access_token") or not tokens.get("refresh_token"):
+        raise SignInFailed("Blink signed in but issued no tokens.")
+    auth.token = tokens["access_token"]
+    expires_in = tokens.get("expires_in", 3600)
+    tier = await api.request_tier(auth, TIER_ENDPOINT)
+    if not isinstance(tier, dict) or "tier" not in tier or "account_id" not in tier:
+        raise BlinkUnreachable("Signed in, but Blink did not return the account's region.")
+    return clean_record({
+        "username": email, "refresh_token": tokens["refresh_token"], "hardware_id": hardware_id,
+        "token": auth.token, "expires_in": expires_in,
+        "expiration_date": time.time() + float(expires_in),
+        "region_id": tier["tier"], "host": f"{tier['tier']}.immedia-semi.com",
+        "account_id": tier["account_id"],
+    })
