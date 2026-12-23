@@ -15,7 +15,7 @@ private one the Blink app uses, through the open-source
 block it at any time, and using it may be against Blink's terms: read them
 and decide for yourself.
 
-**Early.** Version 0.0.1 lists cameras and shows status. Snapshots and
+**Early.** Version 0.0.2 lists cameras and shows status. Snapshots and
 clips are not built yet. It has been tested against a mock of Blink's
 servers, and not yet against a real account.
 
@@ -46,13 +46,17 @@ Every answer says how old it is.
 
 - **Arm, disarm, delete or change a setting.** Every request is checked
   against a short list in [`src/porchlight/wire.py`](src/porchlight/wire.py)
-  before a connection opens. Today the list has three entries: refresh the
-  token, look up the account's region, read the home screen. A test calls
+  before a connection opens. Signed in, the list has three entries: refresh
+  the token, look up the account's region, read the home screen. `login`
+  uses a second list of its own, the sign-in pages, which cannot read
+  cameras. A test calls
   every request blinkpy can build and fails if one is not classified.
 - **Keep your password.** `login` reads it from the keyboard, sends it to
-  Blink's sign-in page once, and keeps it nowhere. It refuses to run unless
-  a person is at a terminal, so an agent cannot sign in for you. A test
-  searches the saved record, every file, the output and the logs for it.
+  Blink's sign-in page once, and keeps it nowhere. It takes no password
+  argument and refuses to read one from a pipe, and no MCP tool can start
+  it. (A program that drives a terminal for you could still type it.) A
+  test searches the saved record, every file, the output and the logs for
+  the password.
 - **Poll.** There is no background process. Calls are spaced at least two
   seconds apart and capped at 120 an hour across every porchlight process
   on the machine.

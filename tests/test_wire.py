@@ -11,7 +11,7 @@ from yarl import URL
 from porchlight.errors import WireRefused
 from porchlight.wire import READ_RULES, GuardedSession, check
 
-REST = "https://rest-u014.immedia-semi.com"
+REST = "https://rest-x001.immedia-semi.com"
 OAUTH = "https://api.oauth.blink.com"
 REFRESH = "grant_type=refresh_token&refresh_token=x&client_id=ios&scope=client&hardware_id=h"
 
@@ -28,7 +28,7 @@ def test_the_wire_list_is_exactly_this():
     assert [(r.name, r.method, r.host, r.path) for r in READ_RULES] == [
         ("token_refresh", "POST", "oauth", r"/oauth/token"),
         ("tier_info", "GET", "rest", r"/api/v1/users/tier_info"),
-        ("homescreen", "GET", "rest", r"/api/v3/accounts/\d+/homescreen"),
+        ("homescreen", "GET", "rest", r"/api/v3/accounts/[0-9]+/homescreen"),
     ]
 
 
@@ -56,6 +56,8 @@ def test_permits_the_three_reads():
     ("POST", "/api/v3/accounts/1001/homescreen"),
     ("GET", "/api/v3/accounts/1001/homescreen/../networks/5001/state/arm"),
     ("GET", "/api/v3/accounts/abc/homescreen"),
+    ("GET", "/api/v3/accounts/1%2Fhomescreen"),
+    ("GET", "/api/v3/accounts/\u0661\u0662/homescreen"),  # digits, but not ASCII ones
     ("DELETE", "/api/v3/accounts/1001/homescreen"),
 ])
 def test_refuses_everything_else(method, path):
@@ -63,15 +65,15 @@ def test_refuses_everything_else(method, path):
 
 
 @pytest.mark.parametrize("url", [
-    "http://rest-u014.immedia-semi.com/api/v1/users/tier_info",
-    "https://rest-u014.immedia-semi.com:8443/api/v1/users/tier_info",
-    "https://user:pw@rest-u014.immedia-semi.com/api/v1/users/tier_info",
-    "https://rest-u014.immedia-semi.com.evil.test/api/v1/users/tier_info",
-    "https://evil-rest-u014.immedia-semi.com/api/v1/users/tier_info",
-    "https://rest-u014.immedia-semi.com.:443/api/v1/users/tier_info",
+    "http://rest-x001.immedia-semi.com/api/v1/users/tier_info",
+    "https://rest-x001.immedia-semi.com:8443/api/v1/users/tier_info",
+    "https://user:pw@rest-x001.immedia-semi.com/api/v1/users/tier_info",
+    "https://rest-x001.immedia-semi.com.evil.test/api/v1/users/tier_info",
+    "https://evil-rest-x001.immedia-semi.com/api/v1/users/tier_info",
+    "https://rest-x001.immedia-semi.com.:443/api/v1/users/tier_info",
     "https://immedia-semi.com/api/v1/users/tier_info",
     "https://api.oauth.blink.com/api/v1/users/tier_info",
-    "https://rest-u014.immedia-semi.com/api/v1/users/tier_info?x=1",
+    "https://rest-x001.immedia-semi.com/api/v1/users/tier_info?x=1",
     "https://127.0.0.1/api/v1/users/tier_info",
 ])
 def test_refuses_wrong_host_scheme_port_or_query(url):
@@ -185,7 +187,7 @@ def test_every_blinkpy_request_is_permitted_or_refused_as_classified(monkeypatch
 
     class Blink:
         auth = Auth()
-        urls = BlinkURLHandler("u014")
+        urls = BlinkURLHandler("x001")
         account_id = 1001
         client_id = 77
 

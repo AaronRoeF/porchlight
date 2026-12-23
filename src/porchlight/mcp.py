@@ -65,8 +65,13 @@ async def handle(message: dict, station_factory, demo: bool = False) -> dict | N
     def fail(code, text):
         return {"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": text}}
 
+    params = message.get("params")
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        return fail(-32602, "params must be an object")
     if method == "initialize":
-        asked = (message.get("params") or {}).get("protocolVersion")
+        asked = params.get("protocolVersion")
         return reply({
             "protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0],
             "capabilities": {"tools": {}},
@@ -78,9 +83,9 @@ async def handle(message: dict, station_factory, demo: bool = False) -> dict | N
     if method == "tools/list":
         return reply({"tools": TOOLS})
     if method == "tools/call":
-        params = message.get("params") or {}
         name, arguments = params.get("name"), params.get("arguments") or {}
-        if name not in {tool["name"] for tool in TOOLS} or not isinstance(arguments, dict):
+        if (not isinstance(name, str) or name not in {tool["name"] for tool in TOOLS}
+                or not isinstance(arguments, dict)):
             return fail(-32602, f"unknown tool or bad arguments: {name}")
         try:
             result = await call_tool(station_factory, name, arguments, demo)
@@ -116,7 +121,11 @@ async def serve(station_factory, *, demo: bool = False, stdin=None, stdout=None)
             answer = {"jsonrpc": "2.0", "id": None,
                       "error": {"code": -32700, "message": "parse error"}}
         else:
-            answer = await handle(message, station_factory, demo)
+            try:
+                answer = await handle(message, station_factory, demo)
+            except Exception:  # one bad message must not end the session
+                answer = {"jsonrpc": "2.0", "id": None,
+                          "error": {"code": -32603, "message": "internal error"}}
         if answer is not None:
             stdout.write(json.dumps(answer) + "\n")
             stdout.flush()

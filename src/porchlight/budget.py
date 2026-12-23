@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 from .errors import RateLimited
-from .paths import ensure, write_private
+from .paths import ensure, open_lock, write_private
 
 MIN_GAP_SECONDS = 2.0
 CALLS_PER_HOUR = 120
@@ -44,7 +44,7 @@ class Budget:
 
     @contextmanager
     def _locked(self):
-        with open(self._lock, "a+") as handle:
+        with open_lock(self._lock) as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             try:
                 yield

@@ -10,6 +10,7 @@ from __future__ import annotations
 import fcntl
 import json
 import re
+import unicodedata
 import time
 from pathlib import Path
 from typing import Callable
@@ -27,11 +28,25 @@ def slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-") or "unnamed"
 
 
+def _field(value):
+    return None if value is None else clean(value, 40)
+
+
+def _number(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def clean(text, limit: int = 80) -> str:
+    """A name from the account, safe to print: no control or escape characters."""
+    kept = "".join(ch for ch in str(text) if unicodedata.category(ch)[0] != "C")
+    return kept.strip()[:limit]
+
+
 def normalise(home: dict) -> list[dict]:
     """Blink's home screen, reduced to what porchlight shows. Read-only facts."""
     try:
         networks = {
-            int(n["id"]): {"id": int(n["id"]), "name": str(n["name"]), "key": slug(n["name"]),
+            int(n["id"]): {"id": int(n["id"]), "name": clean(n["name"]), "key": slug(n["name"]),
                            "armed": bool(n.get("armed")), "sync_modules": [], "cameras": []}
             for n in home["networks"]
         }
@@ -39,10 +54,10 @@ def normalise(home: dict) -> list[dict]:
             net = networks.get(int(module["network_id"]))
             if net is not None:
                 net["sync_modules"].append({
-                    "id": int(module["id"]), "name": str(module.get("name", "")),
+                    "id": int(module["id"]), "name": clean(module.get("name", "")),
                     "online": module.get("status") == "online",
-                    "local_storage": str(module.get("local_storage_status") or "unknown"),
-                    "last_seen": module.get("last_hb"),
+                    "local_storage": clean(module.get("local_storage_status") or "unknown", 30),
+                    "last_seen": _field(module.get("last_hb")),
                 })
         for field, kind in _KINDS:
             for cam in home.get(field) or []:
@@ -51,13 +66,13 @@ def normalise(home: dict) -> list[dict]:
                     continue
                 signals = cam.get("signals") or {}
                 net["cameras"].append({
-                    "id": int(cam["id"]), "name": str(cam["name"]),
+                    "id": int(cam["id"]), "name": clean(cam["name"]),
                     "key": f"{net['key']}/{slug(cam['name'])}", "kind": kind,
                     "motion_detection": bool(cam.get("enabled")),
-                    "battery": cam.get("battery"),
-                    "temperature_f": signals.get("temp"),
-                    "wifi": signals.get("wifi"),
-                    "updated_at": cam.get("updated_at"),
+                    "battery": _field(cam.get("battery")),
+                    "temperature_f": _number(signals.get("temp")),
+                    "wifi": _number(signals.get("wifi")),
+                    "updated_at": _field(cam.get("updated_at")),
                 })
     except (KeyError, TypeError, ValueError) as error:
         raise BlinkChanged("Blink's home screen answer is missing fields porchlight reads.") from error
@@ -101,7 +116,7 @@ class Station:
 
             self.session = GuardedSession(
                 READ_RULES, before_send=self.budget.acquire, mock_base=self._mock_base)
-            with open(self.home / "refresh.lock", "a+") as lock:
+            with paths.open_lock(self.home / "refresh.lock") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 try:
                     if self._load_record is not None:

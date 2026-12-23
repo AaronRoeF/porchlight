@@ -18,7 +18,7 @@ from typing import Awaitable, Callable
 
 from aiohttp import ClientError
 from blinkpy import api
-from blinkpy.auth import Auth
+from blinkpy.auth import Auth, UnauthorizedError
 from blinkpy.blinkpy import Blink
 from blinkpy.helpers.constants import TIER_ENDPOINT
 from blinkpy.helpers.pkce import generate_pkce_pair
@@ -44,6 +44,14 @@ _NEVER = 2**40  # far-future timestamp shown to blinkpy only
 
 def clean_record(record: dict) -> dict:
     return {key: record.get(key) for key in RECORD_KEYS if record.get(key) is not None}
+
+
+async def _tier(auth):
+    """The account's region. blinkpy raises its own error on a refusal."""
+    try:
+        return await api.request_tier(auth, TIER_ENDPOINT)
+    except UnauthorizedError as error:
+        raise NotSignedIn("Blink refused the sign-in.") from error
 
 
 class BlinkAdapter:
@@ -92,7 +100,7 @@ class BlinkAdapter:
             self._expires_at = time.time() + float(auth.expires_in)
             self._save()  # refresh tokens rotate: save before anything else can fail
         if not auth.region_id or not auth.account_id:
-            tier = await api.request_tier(auth, TIER_ENDPOINT)
+            tier = await _tier(auth)
             if not isinstance(tier, dict) or "tier" not in tier or "account_id" not in tier:
                 raise BlinkUnreachable("Blink did not return the account's region.")
             auth.tier_info = tier
@@ -108,7 +116,10 @@ class BlinkAdapter:
     async def homescreen(self) -> dict:
         """One read of the account's home screen: networks, Sync Modules, cameras."""
         await self.ready()
-        response = await api.request_homescreen(self._blink, force=True)
+        try:
+            response = await api.request_homescreen(self._blink, force=True)
+        except UnauthorizedError as error:
+            raise NotSignedIn("Blink refused the saved sign-in.") from error
         if response is None:
             raise BlinkUnreachable()
         status = getattr(response, "status", None)
@@ -168,7 +179,7 @@ async def sign_in(session, email: str, password: str,
         raise SignInFailed("Blink signed in but issued no tokens.")
     auth.token = tokens["access_token"]
     expires_in = tokens.get("expires_in", 3600)
-    tier = await api.request_tier(auth, TIER_ENDPOINT)
+    tier = await _tier(auth)
     if not isinstance(tier, dict) or "tier" not in tier or "account_id" not in tier:
         raise BlinkUnreachable("Signed in, but Blink did not return the account's region.")
     return clean_record({

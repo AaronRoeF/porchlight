@@ -163,3 +163,39 @@ def test_unknown_camera(tmp_path):
 def test_slug_and_normalise_tolerate_odd_names():
     assert slug("Front Door (new!)") == "front-door-new" and slug("***") == "unnamed"
     assert normalise({"networks": []}) == []
+
+
+def test_names_from_the_account_cannot_carry_escape_sequences(tmp_path):
+    async def go():
+        async with MockBlink() as mock, station_for(mock, tmp_path) as station:
+            mock.homescreen["cameras"][0]["name"] = "Front\x1b[2J\x07 Door\n" + "x" * 200
+            mock.homescreen["cameras"][0]["battery"] = {"not": "text"}
+            mock.homescreen["cameras"][0]["signals"]["temp"] = "\x1b[31m"
+            return (await station.cameras())["cameras"][0]
+    cam = run(go())
+    assert "\x1b" not in cam["name"] and "\n" not in cam["name"] and len(cam["name"]) <= 80
+    assert cam["temperature_f"] is None and "\x1b" not in str(cam["battery"])
+
+
+def test_region_lookup_refused_is_not_signed_in(tmp_path):
+    async def go():
+        async with MockBlink() as mock, station_for(mock, tmp_path) as station:
+            mock.fail["/tier_info"] = 401
+            with pytest.raises(NotSignedIn):
+                await station.status()
+    run(go())
+
+
+def test_state_files_and_locks_are_private_and_temp_files_are_not_reused(tmp_path):
+    from porchlight import paths
+    async def go():
+        async with MockBlink() as mock, station_for(mock, tmp_path) as station:
+            await station.status()
+    run(go())
+    for path in tmp_path.iterdir():
+        assert path.stat().st_mode & 0o077 == 0, path.name
+    target = tmp_path / "x.json"
+    (tmp_path / "decoy").write_text("other")
+    paths.write_private(target, "one")
+    paths.write_private(target, "two")
+    assert target.read_text() == "two" and not list(tmp_path.glob("*.tmp"))

@@ -29,7 +29,7 @@ class RateLimited(PorchlightError):
     """The hourly call budget is spent."""
 
     code = "rate_limited"
-    fix = "Wait, then try again. `porchlight status` reads the cached copy meanwhile."
+    fix = "Wait for the time given, then try again."
 
 
 class UnknownCamera(PorchlightError):
@@ -50,7 +50,7 @@ class BlinkChanged(PorchlightError):
     """Blink answered in a shape porchlight does not recognise."""
 
     code = "blink_changed"
-    fix = "Upgrade porchlight; if it persists, open an issue with `porchlight doctor` output."
+    fix = "Upgrade porchlight; if it persists, open an issue and include this message."
 
 
 class WireRefused(PorchlightError):

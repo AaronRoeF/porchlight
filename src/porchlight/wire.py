@@ -44,7 +44,8 @@ class Rule:
                 return False
         elif not REST_HOST.fullmatch(host):
             return False
-        if not re.fullmatch(self.path, url.path):
+        # judge the path exactly as it will be sent: no percent-escapes, ASCII only
+        if "%" in url.raw_path or not re.fullmatch(self.path, url.raw_path, re.ASCII):
             return False
         if url.query_string and not self.query:
             return False
@@ -65,7 +66,7 @@ READ_RULES: tuple[Rule, ...] = (
     Rule("token_refresh", "POST", "oauth", r"/oauth/token",
          form=(("grant_type", "refresh_token"),)),
     Rule("tier_info", "GET", "rest", r"/api/v1/users/tier_info"),
-    Rule("homescreen", "GET", "rest", r"/api/v3/accounts/\d+/homescreen"),
+    Rule("homescreen", "GET", "rest", r"/api/v3/accounts/[0-9]+/homescreen"),
 )
 
 

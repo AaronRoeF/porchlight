@@ -1,7 +1,6 @@
 """Sign-in: typed by a person, password used once and kept nowhere."""
 
 import asyncio
-import io as iolib
 import json
 import logging
 import subprocess
@@ -15,7 +14,7 @@ from porchlight.adapter import SignInFailed
 from porchlight.budget import Budget
 from porchlight.errors import WireRefused
 from porchlight.mock import DEMO_EMAIL, DEMO_PASSWORD, DEMO_PIN, MockBlink
-from porchlight.secrets import FileStore, KeyringStore, MemoryStore, NoSecretStore, default_store
+from porchlight.store import FileStore, KeyringStore, MemoryStore, NoSecretStore, default_store
 from porchlight.station import Station
 from porchlight.wire import LOGIN_RULES, READ_RULES, check
 from yarl import URL
@@ -125,9 +124,9 @@ def test_sign_in_routes_live_only_in_the_login_rules():
         check("POST", signin, {"username": "a", "password": "b"}, READ_RULES)
     # and the login session cannot read cameras or refresh tokens
     for method, url, body in (
-        ("GET", "https://rest-u014.immedia-semi.com/api/v3/accounts/1/homescreen", None),
+        ("GET", "https://rest-x001.immedia-semi.com/api/v3/accounts/1/homescreen", None),
         ("POST", "https://api.oauth.blink.com/oauth/token", "grant_type=password&username=a&password=b"),
-        ("POST", "https://rest-u014.immedia-semi.com/api/v1/accounts/1/networks/2/state/disarm", None),
+        ("POST", "https://rest-x001.immedia-semi.com/api/v1/accounts/1/networks/2/state/disarm", None),
     ):
         with pytest.raises(WireRefused):
             check(method, URL(url), body, LOGIN_RULES)
@@ -199,7 +198,9 @@ def test_keyring_store_round_trip(monkeypatch):
     monkeypatch.setattr(keyring, "get_keyring", lambda: fake)
     for name in ("get_password", "set_password", "delete_password"):
         monkeypatch.setattr(keyring, name, getattr(fake, name))
-    store = KeyringStore()
+    with pytest.raises(NoSecretStore):
+        KeyringStore()  # an unknown backend is refused, not trusted
+    store = KeyringStore(trust_backend=True)
     assert store.load() is None and store.delete() is False
     store.save({"refresh_token": "MOCK"})
     assert store.load() == {"refresh_token": "MOCK"}

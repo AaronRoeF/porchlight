@@ -11,7 +11,7 @@ import tempfile
 
 from . import __version__, paths
 from .errors import PorchlightError
-from .secrets import default_store
+from .store import default_store
 from .station import Station
 from .wire import LOGIN_RULES, GuardedSession
 
@@ -131,7 +131,7 @@ async def _run(args) -> int:
         from .budget import Budget
         from .mcp import serve
         from .mock import DEMO_RECORD, MockBlink
-        from .secrets import MemoryStore
+        from .store import MemoryStore
 
         with tempfile.TemporaryDirectory(prefix="porchlight-demo-") as folder:
             async with MockBlink() as mock:

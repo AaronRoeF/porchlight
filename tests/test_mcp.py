@@ -7,7 +7,7 @@ import sys
 
 from porchlight.budget import Budget
 from porchlight.mock import DEMO_RECORD, MockBlink
-from porchlight.secrets import FileStore
+from porchlight.store import FileStore
 from porchlight.station import Station
 
 
@@ -99,3 +99,13 @@ def test_two_processes_do_not_sign_each_other_out(tmp_path):
                 await two.status(max_age=0)
             return mock.issued
     assert asyncio.run(go()) >= 2  # both read; neither was refused
+
+
+def test_malformed_requests_get_an_error_not_a_crash():
+    answers, done = converse(
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["not", "an", "object"]},
+        rpc(2, "tools/call", name=["blink_list_cameras"], arguments={}),
+        rpc(3, "tools/call", name="blink_list_cameras", arguments="nope"),
+        rpc(4, "ping"))
+    assert [a.get("error", {}).get("code") for a in answers] == [-32602, -32602, -32602, None]
+    assert "Traceback" not in done.stderr

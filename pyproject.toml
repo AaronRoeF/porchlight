@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "porchlight-mcp"
-version = "0.0.1"
+version = "0.0.2"
 description = "Read-only access to your own Blink cameras for you and your AI agent. Unofficial; not affiliated with Blink or Amazon."
 readme = "README.md"
 license = "MIT"

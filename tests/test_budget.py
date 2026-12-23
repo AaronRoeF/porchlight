@@ -57,3 +57,10 @@ def test_state_file_is_private_and_survives_garbage(tmp_path):
     assert state.stat().st_mode & 0o077 == 0
     state.write_text("not json")
     assert budget.reserve() == 0
+
+
+def test_an_open_state_folder_is_closed(tmp_path):
+    folder = tmp_path / "loose"
+    folder.mkdir(mode=0o755)
+    Budget(folder)
+    assert folder.stat().st_mode & 0o077 == 0
