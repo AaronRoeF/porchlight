@@ -6,7 +6,7 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]  # macOS is tested before each release; hosted macOS runners never started
         python: ["3.10", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
