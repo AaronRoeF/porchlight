@@ -29,6 +29,10 @@ def test_the_wire_list_is_exactly_this():
         ("token_refresh", "POST", "oauth", r"/oauth/token"),
         ("tier_info", "GET", "rest", r"/api/v1/users/tier_info"),
         ("homescreen", "GET", "rest", r"/api/v3/accounts/[0-9]+/homescreen"),
+        ("storage_status", "GET", "rest",
+         r"/api/v1/accounts/[0-9]+/networks/[0-9]+/sync_modules/[0-9]+/local_storage/status"),
+        ("thumbnail", "GET", "rest",
+         r"/api/v[0-9]+/media/accounts/[0-9]+/networks/[0-9]+/[a-z]+/[0-9]+/thumbnail/thumbnail\.jpg"),
     ]
 
 
@@ -122,7 +126,7 @@ def test_mock_must_be_on_this_machine():
 
 # --- every request blinkpy knows how to make is classified -----------------
 
-READS = {"request_homescreen"}
+READS = {"request_homescreen", "request_local_storage_status"}
 REFUSED = {
     # changes something, commands hardware, or is not built yet
     "request_system_arm", "request_system_disarm", "request_set_notification_flag",
@@ -137,7 +141,7 @@ REFUSED = {
     "request_notification_flags", "request_command_status", "request_command_done",
     "request_sync_events", "request_video_count", "request_videos", "request_clips",
     "request_cameras", "request_camera_info", "request_camera_usage",
-    "request_camera_sensors", "request_doorbell_config", "request_local_storage_status",
+    "request_camera_sensors", "request_doorbell_config",
     "request_get_config",
 }
 NOT_VIA_BLINK = {"request_login", "request_tier"}  # take auth, covered by other tests
@@ -224,3 +228,23 @@ def test_only_the_adapter_imports_blinkpy():
     importers = sorted(path.name for path in source.glob("*.py")
                        if re.search(r"^\s*(from|import)\s+blinkpy\b", path.read_text(), re.M))
     assert importers == ["adapter.py"]
+
+
+PICTURE = REST + "/api/v3/media/accounts/1/networks/2/catalina/3/thumbnail/thumbnail.jpg"
+
+
+def test_the_picture_request_is_permitted_only_in_its_exact_shape():
+    assert permitted("GET", PICTURE + "?ts=1768068000&ext=") == "thumbnail"
+    assert permitted("GET", PICTURE) == "thumbnail"
+    for method, url in (
+        ("POST", PICTURE + "?ts=1&ext="),                       # a command, not a read
+        ("GET", PICTURE + "?ts=1&ext=&next=1"),                 # a query key not listed
+        ("GET", PICTURE + "?ts=1%0A&ext="),                     # an escaped value
+        ("GET", PICTURE + "?ts=../../x&ext="),                  # a value that is not plain
+        ("GET", PICTURE.replace("thumbnail.jpg", "clip.mp4")),  # another file
+        ("GET", PICTURE.replace("/thumbnail/thumbnail.jpg", "/thumbnail")),
+        ("GET", PICTURE.replace("rest-x001.immedia-semi.com", "example.test")),
+        ("GET", PICTURE.replace("immedia-semi.com/", "immedia-semi.com@example.test/")),
+        ("GET", REST + "/api/v3/accounts/1/homescreen?ts=1"),   # no other request gains a query
+    ):
+        assert permitted(method, url) is None, (method, url)

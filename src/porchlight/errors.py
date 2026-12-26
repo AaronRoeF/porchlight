@@ -39,6 +39,20 @@ class UnknownCamera(PorchlightError):
     fix = "Run `porchlight cameras` to list the names."
 
 
+class PicturesOff(PorchlightError):
+    """Pictures are off on this machine. The owner can turn them on by running `porchlight pictures on` in a terminal. I cannot change this."""
+
+    code = "pictures_off"
+    fix = "The owner runs `porchlight pictures on` in a terminal."
+
+
+class NoPicture(PorchlightError):
+    """Blink holds no picture for this camera yet."""
+
+    code = "no_picture"
+    fix = "Take one in the Blink app, then try again."
+
+
 class BlinkUnreachable(PorchlightError):
     """Blink's servers did not answer."""
 

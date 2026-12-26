@@ -15,9 +15,14 @@ private one the Blink app uses, through the open-source
 block it at any time, and using it may be against Blink's terms: read them
 and decide for yourself.
 
-**Early.** Version 0.0.2 lists cameras and shows status. Snapshots and
-clips are not built yet. It has been tested against a mock of Blink's
-servers, and not yet against a real account.
+**Early.** Version 0.0.3 lists cameras, shows status (including how full a Sync
+Module's USB drive is) and saves the latest
+picture Blink holds for a camera. Clips are not built yet, and neither is
+asking a camera to take a new picture. Every test runs against a mock of
+Blink's servers; the author also uses it against one real account.
+
+The full guide, with every command, error and limit, is in
+[docs/guide.md](docs/guide.md).
 
 ## Try it with no account
 
@@ -32,7 +37,15 @@ Blink.
     porchlight login       # you type your email, password and PIN
     porchlight cameras
     porchlight status
+    porchlight pictures on                  # off until you turn it on
+    porchlight snapshot house/front-door    # a name from `porchlight cameras`
     porchlight logout
+
+`snapshot` saves the picture Blink already has for that camera and prints
+where it put it and when it was taken. It does not wake the camera, so the
+picture can be hours or days old. Pictures are saved in porchlight's own
+folder, readable only by you, and `logout` deletes them. Your agent cannot
+turn pictures on, and the MCP server does not serve pictures yet.
 
 ## Give it to your agent
 
@@ -46,8 +59,9 @@ Every answer says how old it is.
 
 - **Arm, disarm, delete or change a setting.** Every request is checked
   against a short list in [`src/porchlight/wire.py`](src/porchlight/wire.py)
-  before a connection opens. Signed in, the list has three entries: refresh
-  the token, look up the account's region, read the home screen. `login`
+  before a connection opens. Signed in, the list has five entries: refresh
+  the token, look up the account's region, read the home screen, read a
+  Sync Module's USB drive report, fetch a camera's stored picture. `login`
   uses a second list of its own, the sign-in pages, which cannot read
   cameras. A test calls
   every request blinkpy can build and fails if one is not classified.
@@ -70,6 +84,8 @@ Every answer says how old it is.
   including what porchlight refuses to do.
 - Camera names, armed state and battery levels are sent to whatever AI
   model your agent uses when it calls the tools.
+- Saved pictures are ordinary files. Any program running as you can read
+  them.
 - `logout` removes the sign-in from your machine. It does not yet end the
   session on Blink's side; remove the device in the Blink app to do that.
 

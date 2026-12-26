@@ -16,7 +16,7 @@ import time
 import uuid
 from typing import Awaitable, Callable
 
-from aiohttp import ClientError
+from aiohttp import ClientError, ClientTimeout
 from blinkpy import api
 from blinkpy.auth import Auth, UnauthorizedError
 from blinkpy.blinkpy import Blink
@@ -24,7 +24,7 @@ from blinkpy.helpers.constants import TIER_ENDPOINT
 from blinkpy.helpers.pkce import generate_pkce_pair
 from blinkpy.helpers.util import BlinkURLHandler
 
-from .errors import BlinkChanged, BlinkUnreachable, NotSignedIn, PorchlightError
+from .errors import BlinkChanged, BlinkUnreachable, NoPicture, NotSignedIn, PorchlightError
 
 # blinkpy logs request addresses and, on a failed sign-in, part of Blink's
 # answer. None of it is porchlight's to print or keep.
@@ -40,6 +40,7 @@ RECORD_KEYS = (
 )
 REFRESH_MARGIN_SECONDS = 120
 _NEVER = 2**40  # far-future timestamp shown to blinkpy only
+MAX_PICTURE_BYTES = 8 * 1024 * 1024
 
 
 def clean_record(record: dict) -> dict:
@@ -136,6 +137,63 @@ class BlinkAdapter:
         if not isinstance(body, dict) or not isinstance(body.get("networks"), list):
             raise BlinkChanged("Blink's home screen answer has no list of networks.")
         return body
+
+    async def storage(self, network_id: int, sync_id: int) -> dict | None:
+        """What a Sync Module last reported about its USB drive, or None when
+        Blink has nothing to say. A read: it does not make the module do work."""
+        await self.ready()
+        url = (f"{self._blink.urls.base_url}/api/v1/accounts/{int(self._auth.account_id)}"
+               f"/networks/{int(network_id)}/sync_modules/{int(sync_id)}/local_storage/status")
+        try:
+            response = await self._session.get(
+                url, headers={"Authorization": f"Bearer {self._auth.token}"},
+                timeout=ClientTimeout(total=30))
+            try:
+                if response.status == 401:
+                    raise NotSignedIn("Blink refused the saved sign-in.")
+                if response.status != 200:
+                    return None
+                body = await response.json(content_type=None)
+            finally:
+                response.release()
+        except PorchlightError:
+            raise
+        except (ClientError, asyncio.TimeoutError, TimeoutError, OSError, ValueError):
+            return None
+        return body if isinstance(body, dict) else None
+
+    async def thumbnail(self, path: str) -> bytes:
+        """The picture Blink already holds for a camera. Wakes nothing."""
+        await self.ready()
+        try:
+            response = await self._session.get(
+                f"{self._blink.urls.base_url}{path}",
+                headers={"Authorization": f"Bearer {self._auth.token}"},
+                timeout=ClientTimeout(total=30))
+            try:
+                status = response.status
+                if status == 401:
+                    raise NotSignedIn("Blink refused the saved sign-in.")
+                if status == 404:
+                    raise NoPicture()
+                if status == 429 or status >= 500:
+                    raise BlinkUnreachable(f"Blink answered {status}.")
+                if status != 200:
+                    raise BlinkChanged(f"Blink answered {status} to the picture request.")
+                body = bytearray()
+                async for chunk in response.content.iter_chunked(65536):
+                    body += chunk
+                    if len(body) > MAX_PICTURE_BYTES:
+                        raise BlinkChanged("Blink's picture is larger than porchlight accepts.")
+            finally:
+                response.release()
+        except PorchlightError:
+            raise
+        except (ClientError, asyncio.TimeoutError, TimeoutError, OSError) as error:
+            raise BlinkUnreachable() from error
+        if not body.startswith(b"\xff\xd8\xff"):
+            raise BlinkChanged("Blink's answer to the picture request was not a JPEG.")
+        return bytes(body)
 
 
 class SignInFailed(PorchlightError):

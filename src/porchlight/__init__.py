@@ -1,3 +1,3 @@
 """porchlight: read-only access to your own Blink cameras. Unofficial."""
 
-__version__ = "0.0.2"
+__version__ = "0.0.3"

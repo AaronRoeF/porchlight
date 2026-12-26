@@ -2,7 +2,7 @@
 
 Every request porchlight may send to Blink is named here. Anything else is
 refused before a connection opens: other hosts, other paths, other methods,
-query strings, redirects. Arm, disarm, delete, settings, motion on or off
+unlisted query strings, redirects. Arm, disarm, delete, settings, motion on or off
 and live view are absent, so they cannot be sent.
 
 The list grows only when a feature that needs a request is built, and the
@@ -24,6 +24,8 @@ from .errors import WireRefused
 OAUTH_HOST = "api.oauth.blink.com"
 REST_HOST = re.compile(r"rest-[a-z0-9]+\.immedia-semi\.com")
 LOOPBACK = ("127.0.0.1", "::1")
+THUMBNAIL_PATH = (r"/api/v[0-9]+/media/accounts/[0-9]+/networks/[0-9]+"
+                  r"/[a-z]+/[0-9]+/thumbnail/thumbnail\.jpg")
 
 
 @dataclass(frozen=True)
@@ -33,7 +35,8 @@ class Rule:
     host: str  # "oauth" or "rest"
     path: str  # full-match regular expression
     form: tuple[tuple[str, str], ...] = ()  # form fields the body must carry
-    query: bool = False  # may carry a query string
+    query: bool = False  # may carry any query string
+    query_keys: tuple[str, ...] = ()  # or only these keys, with plain values
 
     def matches(self, method: str, url: URL, data) -> bool:
         if method.upper() != self.method:
@@ -47,8 +50,12 @@ class Rule:
         # judge the path exactly as it will be sent: no percent-escapes, ASCII only
         if "%" in url.raw_path or not re.fullmatch(self.path, url.raw_path, re.ASCII):
             return False
-        if url.query_string and not self.query:
-            return False
+        if url.raw_query_string and not self.query:
+            if not self.query_keys or "%" in url.raw_query_string:
+                return False
+            for key, value in url.query.items():
+                if key not in self.query_keys or not re.fullmatch(r"[A-Za-z0-9]*", value, re.ASCII):
+                    return False
         if self.form:
             if not isinstance(data, str):
                 return False
@@ -67,6 +74,11 @@ READ_RULES: tuple[Rule, ...] = (
          form=(("grant_type", "refresh_token"),)),
     Rule("tier_info", "GET", "rest", r"/api/v1/users/tier_info"),
     Rule("homescreen", "GET", "rest", r"/api/v3/accounts/[0-9]+/homescreen"),
+    # the picture Blink already holds for a camera; asking for it wakes nothing
+    # how full the Sync Module's USB drive is, as the Sync Module last reported it
+    Rule("storage_status", "GET", "rest",
+         r"/api/v1/accounts/[0-9]+/networks/[0-9]+/sync_modules/[0-9]+/local_storage/status"),
+    Rule("thumbnail", "GET", "rest", THUMBNAIL_PATH, query_keys=("ts", "ext")),
 )
 
 

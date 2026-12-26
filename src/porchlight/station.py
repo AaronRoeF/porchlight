@@ -17,11 +17,13 @@ from typing import Callable
 
 from . import paths
 from .budget import Budget
-from .errors import BlinkChanged, NotSignedIn, UnknownCamera
-from .wire import READ_RULES, GuardedSession
+from .errors import BlinkChanged, NoPicture, NotSignedIn, PicturesOff, UnknownCamera
+from .wire import READ_RULES, THUMBNAIL_PATH, GuardedSession
 
 STATUS_MAX_AGE_SECONDS = 60
 _KINDS = (("cameras", "camera"), ("owls", "mini"), ("doorbells", "doorbell"))
+# the only picture address porchlight will ask for; the number after ts= is when it was taken
+_THUMBNAIL = re.compile(THUMBNAIL_PATH + r"\?ts=([0-9]{1,12})&ext=[a-z0-9]{0,5}", re.ASCII)
 
 
 def slug(name: str) -> str:
@@ -79,6 +81,29 @@ def normalise(home: dict) -> list[dict]:
     return list(networks.values())
 
 
+def usb_report(body) -> dict | None:
+    """What a Sync Module says about its USB drive, reduced to three facts."""
+    if not isinstance(body, dict):
+        return None
+    full = body.get("usb_storage_full")
+    return {"state": clean(body.get("usb_state") or "unknown", 30),
+            "used_percent": _number(body.get("usb_storage_used")),
+            "full": full if isinstance(full, bool) else None}
+
+
+def picture_addresses(home: dict) -> dict[str, str]:
+    """Camera key -> the address of the picture Blink holds for it. Addresses
+    in any other shape are left out, never sent."""
+    names = {int(n["id"]): slug(n["name"]) for n in home.get("networks") or []}
+    found = {}
+    for field, _kind in _KINDS:
+        for cam in home.get(field) or []:
+            address, net = cam.get("thumbnail"), names.get(int(cam.get("network_id") or 0))
+            if net and isinstance(address, str) and _THUMBNAIL.fullmatch(address):
+                found[f"{net}/{slug(cam['name'])}"] = address
+    return found
+
+
 class Station:
     def __init__(
         self,
@@ -90,6 +115,7 @@ class Station:
         mock_base: str | None = None,
         budget: Budget | None = None,
         clock: Callable[[], float] = time.time,
+        synthetic: bool = False,
     ):
         self.home = paths.ensure(Path(home) if home else paths.home())
         self._record = record
@@ -99,6 +125,7 @@ class Station:
         self.budget = budget or Budget(self.home)
         self._clock = clock
         self._cache = self.home / "status.json"
+        self._synthetic = synthetic  # a demo: invented pictures, always allowed
         self.session: GuardedSession | None = None
         self._adapter = None
 
@@ -159,8 +186,16 @@ class Station:
         data = self._cached(max_age)
         source = "cache"
         if data is None:
-            home = await (await self._blink()).homescreen()
-            data = {"fetched_at": self._clock(), "networks": normalise(home)}
+            adapter = await self._blink()
+            home = await adapter.homescreen()
+            networks = normalise(home)
+            for net in networks:
+                for module in net["sync_modules"]:
+                    # an offline module has nothing to report; asking costs a call
+                    module["usb"] = (usb_report(await adapter.storage(net["id"], module["id"]))
+                                     if module["online"] else None)
+            data = {"fetched_at": self._clock(), "networks": networks,
+                    "pictures": picture_addresses(home)}
             paths.write_private(self._cache, json.dumps(data))
             source = "blink"
         return {
@@ -181,3 +216,48 @@ class Station:
             if cam["key"] == key:
                 return cam
         raise UnknownCamera(f"No camera `{key}`.")
+
+    # -- pictures: off until the owner turns them on at a terminal
+
+    def pictures_on(self) -> bool:
+        return self._synthetic or (self.home / "pictures.on").exists()
+
+    def set_pictures(self, on: bool) -> None:
+        marker = self.home / "pictures.on"
+        if on:
+            paths.write_private(marker, "on\n")
+        else:
+            marker.unlink(missing_ok=True)
+
+    async def snapshot(self, key: str) -> dict:
+        """Save the picture Blink already holds for a camera. Wakes nothing:
+        the camera is not asked to take a new one."""
+        if not self.pictures_on():
+            raise PicturesOff()
+        await self.camera(key)  # unknown names stop here
+        data = self._cached(STATUS_MAX_AGE_SECONDS) or {}
+        if "pictures" not in data:  # a cache written before pictures existed
+            await self.status(max_age=0)
+            data = self._cached(STATUS_MAX_AGE_SECONDS) or {}
+        address = (data.get("pictures") or {}).get(key)
+        if not address:
+            raise NoPicture()
+        taken = int(_THUMBNAIL.fullmatch(address).group(1))
+        folder = paths.ensure(paths.ensure(self.home / "pictures") / key.split("/")[0])
+        target, stamp = folder / f"{key.split('/')[1]}.jpg", folder / f"{key.split('/')[1]}.ts"
+        source = "disk"
+        try:
+            same = target.exists() and stamp.read_text().strip() == str(taken)
+        except OSError:
+            same = False
+        if not same:
+            picture = await (await self._blink()).thumbnail(address)
+            paths.write_private(target, picture)
+            paths.write_private(stamp, f"{taken}\n")
+            source = "blink"
+        return {
+            "camera": key, "path": str(target), "bytes": target.stat().st_size,
+            "taken_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(taken)),
+            "age_seconds": max(0, int(self._clock() - taken)),
+            "source": source, "fresh": False,
+        }

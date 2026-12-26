@@ -5,3 +5,6 @@
 ## [2026-12-23] — v0.0.2 — Cleanup and fixes from a security and privacy review
 - Source commit: a72077e
 
+## [2026-12-26] — v0.0.3 — Snapshots of the picture Blink already holds, USB drive report in status, and a full guide
+- Source commit: ad87210
+

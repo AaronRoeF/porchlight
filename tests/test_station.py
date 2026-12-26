@@ -34,8 +34,10 @@ def test_cameras_from_both_kinds_of_system(tmp_path):
     assert result["source"] == "blink" and result["age_seconds"] == 0
     # exactly three requests, none of them a sign-in or a command
     assert seen == [("POST", "/oauth/token"), ("GET", "/api/v1/users/tier_info"),
-                    ("GET", "/api/v3/accounts/1001/homescreen")]
-    assert sent == ["token_refresh", "tier_info", "homescreen"]
+                    ("GET", "/api/v3/accounts/1001/homescreen"),
+                    ("GET", "/api/v1/accounts/1001/networks/5001/sync_modules/7001/local_storage/status"),
+                    ("GET", "/api/v1/accounts/1001/networks/5002/sync_modules/7002/local_storage/status")]
+    assert sent == ["token_refresh", "tier_info", "homescreen", "storage_status", "storage_status"]
 
 
 def test_status_shows_armed_state_and_both_storage_modes(tmp_path):
@@ -142,13 +144,13 @@ def test_changed_shape_is_blink_changed(tmp_path):
 def test_spent_budget_stops_the_call_before_blink_hears_it(tmp_path):
     async def go():
         async with MockBlink() as mock:
-            budget = Budget(tmp_path, min_gap=0, per_hour=3)
+            budget = Budget(tmp_path, min_gap=0, per_hour=5)
             async with station_for(mock, tmp_path, budget=budget) as station:
                 await station.status()
                 with pytest.raises(RateLimited):
                     await station.status(max_age=0)
             return len(mock.seen)
-    assert run(go()) == 3
+    assert run(go()) == 5
 
 
 def test_unknown_camera(tmp_path):
@@ -199,3 +201,29 @@ def test_state_files_and_locks_are_private_and_temp_files_are_not_reused(tmp_pat
     paths.write_private(target, "one")
     paths.write_private(target, "two")
     assert target.read_text() == "two" and not list(tmp_path.glob("*.tmp"))
+
+
+def test_status_reports_each_usb_drive_and_skips_an_offline_module(tmp_path):
+    async def go():
+        async with MockBlink() as mock, station_for(mock, tmp_path) as station:
+            mock.usb[7002].update(usb_storage_used=100, usb_storage_full=True)
+            mock.homescreen["sync_modules"][0]["status"] = "offline"
+            return await station.status(), station.session.sent
+    status, sent = run(go())
+    nets = {n["name"]: n for n in status["networks"]}
+    assert nets["Cedar Cabin"]["sync_modules"][0]["usb"] == {
+        "state": "active", "used_percent": 100, "full": True}
+    assert nets["Maple House"]["sync_modules"][0]["usb"] is None
+    assert sent.count("storage_status") == 1  # the offline module was not asked
+
+
+def test_a_usb_report_blink_will_not_give_does_not_break_status(tmp_path):
+    async def go():
+        async with MockBlink() as mock, station_for(mock, tmp_path) as station:
+            mock.fail["/local_storage/status"] = 404
+            first = await station.status()
+            mock.fail["/local_storage/status"] = "garbage"
+            return first, await station.status(max_age=0)
+    for status in run(go()):
+        assert all(m["usb"] is None for n in status["networks"] for m in n["sync_modules"])
+        assert len(status["networks"]) == 2

@@ -41,8 +41,16 @@ def print_status(result: dict) -> None:
     for net in result["networks"]:
         print(f"{net['name']}: {'armed' if net['armed'] else 'disarmed'}")
         for module in net["sync_modules"]:
+            usb = module.get("usb")
+            if usb:
+                used = usb.get("used_percent")
+                drive = (f"; USB drive {usb['state']}"
+                         + (f", {used}% used" if used is not None else "")
+                         + (", FULL" if usb.get("full") else ""))
+            else:
+                drive = "; no USB report" + ("" if module["online"] else " while offline")
             print(f"  Sync Module: {'online' if module['online'] else 'OFFLINE'}, "
-                  f"local storage {module['local_storage']}")
+                  f"local storage {module['local_storage']}{drive}")
         for cam in net["cameras"]:
             print(f"  {cam['name']}: motion {'on' if cam['motion_detection'] else 'off'}"
                   + (f", battery {cam['battery']}" if cam.get("battery") else ""))
@@ -96,10 +104,27 @@ async def login(io, store, *, mock_base: str | None = None) -> dict:
 
 
 def logout(store, home) -> bool:
+    import shutil
+
     removed = store.delete()
     for leftover in ("status.json",):
         (home / leftover).unlink(missing_ok=True)
+    shutil.rmtree(home / "pictures", ignore_errors=True)
     return removed
+
+
+def _long_age(seconds: int) -> str:
+    for size, word in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if seconds >= size:
+            count = seconds // size
+            return f"{count} {word}{'s' if count != 1 else ''} ago"
+    return "just now"
+
+
+def print_snapshot(result: dict) -> None:
+    print(result["path"])
+    print(f"(taken {result['taken_at']}, {_long_age(result['age_seconds'])}; "
+          f"{result['bytes']} bytes, from {result['source']}; the camera was not woken)")
 
 
 async def _run(args) -> int:
@@ -149,7 +174,7 @@ async def _run(args) -> int:
     store = default_store(home)
     if args.command == "logout":
         if logout(store, home):
-            print("Removed the sign-in and cached status from this machine.\n"
+            print("Removed the sign-in, cached status and saved pictures from this machine.\n"
                   "This computer may still be listed in the Blink app's account settings; "
                   "remove it there to end the session on Blink's side.")
         else:
@@ -160,6 +185,27 @@ async def _run(args) -> int:
 
         await serve(lambda: Station(home, record=store.load(), save_record=store.save,
                                     load_record=store.load))
+        return 0
+    if args.command == "pictures":
+        station = Station(home)
+        if args.switch:
+            if not (sys.stdin.isatty() and sys.stderr.isatty()):
+                raise NeedsAPerson(
+                    "Turning pictures on or off has to be done by a person at a terminal.",
+                    fix="Open a terminal and run `porchlight pictures on` yourself.")
+            station.set_pictures(args.switch == "on")
+        on = station.pictures_on()
+        if args.json:
+            print(json.dumps({"pictures": "on" if on else "off"}))
+        else:
+            print("Pictures are on: `porchlight snapshot` saves camera pictures on this machine."
+                  if on else "Pictures are off. `porchlight pictures on` turns them on.")
+        return 0
+    if args.command == "snapshot":
+        async with Station(home, record=store.load(), save_record=store.save,
+                           load_record=store.load) as station:
+            result = await station.snapshot(args.camera)
+        print(json.dumps(result, indent=2)) if args.json else print_snapshot(result)
         return 0
     async with Station(home, record=store.load(), save_record=store.save,
                        load_record=store.load) as station:
@@ -183,7 +229,9 @@ def main(argv: list[str] | None = None) -> int:
                        ("cameras", "list your cameras"),
                        ("status", "armed state, Sync Modules and cameras"),
                        ("login", "sign in to Blink (you run this yourself)"),
-                       ("logout", "remove the sign-in from this machine"),
+                       ("logout", "remove the sign-in and saved pictures from this machine"),
+                       ("pictures", "show, or turn on or off, saving camera pictures"),
+                       ("snapshot", "save the latest picture Blink holds for a camera"),
                        ("mcp", "serve your agent over MCP (stdio); read-only")):
         cmd = sub.add_parser(name, help=text)
         cmd.add_argument("--json", action="store_true", help="machine-readable output")
@@ -191,6 +239,10 @@ def main(argv: list[str] | None = None) -> int:
             cmd.add_argument("--demo", action="store_true", help="serve invented cameras; no account")
             cmd.add_argument("--print-config", action="store_true",
                              help="print a config block for MCP clients and exit")
+        if name == "pictures":
+            cmd.add_argument("switch", nargs="?", choices=("on", "off"))
+        if name == "snapshot":
+            cmd.add_argument("camera", help="as listed by `porchlight cameras`, e.g. house/front-door")
         if name in ("cameras", "status"):
             cmd.add_argument("--fresh", action="store_true", help="ask Blink now, skip the cache")
     args = parser.parse_args(argv)

@@ -28,6 +28,29 @@ DEMO_PASSWORD = "correct-horse-battery-staple"  # invented; the mock's only pass
 DEMO_PIN = "246810"
 CALLBACK = "immedia-blink://applinks.blink.com/signin/callback"
 
+# a 16-pixel colour gradient, made for this file; not a photograph of anything
+SYNTHETIC_JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAASABIAAD/4QCARXhpZgAATU0AKgAAAAgABAEaAAUAAAABAAAAPgEbAAUAAAABAAAARgEo"
+    "AAMAAAABAAIAAIdpAAQAAAABAAAATgAAAAAAAABIAAAAAQAAAEgAAAABAAOgAQADAAAAAQABAACgAgAEAAAAAQAA"
+    "ABCgAwAEAAAAAQAAABAAAAAA/+0AOFBob3Rvc2hvcCAzLjAAOEJJTQQEAAAAAAAAOEJJTQQlAAAAAAAQ1B2M2Y8A"
+    "sgTpgAmY7PhCfv/AABEIABAAEAMBIgACEQEDEQH/xAAfAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgv/xAC1"
+    "EAACAQMDAgQDBQUEBAAAAX0BAgMABBEFEiExQQYTUWEHInEUMoGRoQgjQrHBFVLR8CQzYnKCCQoWFxgZGiUmJygp"
+    "KjQ1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmq"
+    "srO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4eLj5OXm5+jp6vHy8/T19vf4+fr/xAAfAQADAQEBAQEBAQEBAAAA"
+    "AAAAAQIDBAUGBwgJCgv/xAC1EQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS"
+    "8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeI"
+    "iYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/"
+    "2wBDAAkJCQkJCRAJCRAWEBAQFh4WFhYWHiYeHh4eHiYuJiYmJiYmLi4uLi4uLi43Nzc3NzdAQEBAQEhISEhISEhI"
+    "SEj/2wBDAQsMDBIREh8RER9LMyozS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tL"
+    "S0tLS0v/3QAEAAH/2gAMAwEAAhEDEQA/AMpanWoFqda1wZ6Mj//Z")
+PICTURE_TS = 1768068000  # 2026-01-10T18:00:00Z
+
+
+def _thumb(network: int, kind: str, camera: int) -> str:
+    return (f"/api/v3/media/accounts/{ACCOUNT_ID}/networks/{network}/{kind}/{camera}"
+            f"/thumbnail/thumbnail.jpg?ts={PICTURE_TS}&ext=")
+
+
 HOMESCREEN = {
     "account": {"id": ACCOUNT_ID},
     "networks": [
@@ -47,24 +70,24 @@ HOMESCREEN = {
     "cameras": [
         {"id": 9001, "network_id": 5001, "name": "Front Door", "serial": "CAM-0001",
          "type": "catalina", "enabled": True, "status": "done", "battery": "ok",
-         "thumbnail": "/media/synthetic/front_door",
+         "thumbnail": _thumb(5001, "catalina", 9001),
          "signals": {"temp": 61, "battery": 3, "lfr": 5, "wifi": 4},
          "updated_at": "2026-01-10T18:00:00+00:00"},
         {"id": 9002, "network_id": 5001, "name": "Back Yard", "serial": "CAM-0002",
          "type": "catalina", "enabled": True, "status": "done", "battery": "low",
-         "thumbnail": "/media/synthetic/back_yard",
+         "thumbnail": _thumb(5001, "catalina", 9002),
          "signals": {"temp": 58, "battery": 1, "lfr": 4, "wifi": 3},
          "updated_at": "2026-01-10T17:40:00+00:00"},
         {"id": 9003, "network_id": 5002, "name": "Woodshed", "serial": "CAM-0003",
          "type": "catalina", "enabled": False, "status": "done", "battery": "ok",
-         "thumbnail": "/media/synthetic/woodshed",
+         "thumbnail": _thumb(5002, "catalina", 9003),
          "signals": {"temp": 39, "battery": 3, "lfr": 3, "wifi": 2},
          "updated_at": "2026-01-10T16:10:00+00:00"},
     ],
     "owls": [
         {"id": 9101, "network_id": 5002, "name": "Kitchen", "serial": "OWL-0001",
          "type": "owl", "enabled": True, "status": "online",
-         "thumbnail": "/media/synthetic/kitchen",
+         "thumbnail": _thumb(5002, "owl", 9101),
          "updated_at": "2026-01-10T18:00:00+00:00"},
     ],
     "doorbells": [],
@@ -77,6 +100,13 @@ class MockBlink:
     def __init__(self, *, expires_in: int = 3600):
         self.expires_in = expires_in
         self.homescreen = copy.deepcopy(HOMESCREEN)
+        self.picture = SYNTHETIC_JPEG
+        self.usb = {
+            7001: {"local_storage_enabled": False, "usb_state": "unavailable",
+                   "usb_storage_used": 0, "usb_storage_full": False},
+            7002: {"local_storage_enabled": True, "usb_state": "active",
+                   "usb_storage_used": 37, "usb_storage_full": False},
+        }
         self.refresh_token = DEMO_RECORD["refresh_token"]
         self.access_token: str | None = None
         self.issued = 0
@@ -165,4 +195,15 @@ class MockBlink:
             return web.json_response({"tier": "mock", "account_id": ACCOUNT_ID})
         if request.method == "GET" and path == f"/api/v3/accounts/{ACCOUNT_ID}/homescreen":
             return web.json_response(self.homescreen)
+        if request.method == "GET" and path.endswith("/local_storage/status"):
+            module = int(path.split("/")[-3])
+            if module not in self.usb:
+                return web.json_response({"message": "no such module"}, status=404)
+            return web.json_response(self.usb[module])
+        if request.method == "GET" and path.endswith("/thumbnail/thumbnail.jpg"):
+            known = {cam["thumbnail"] for field in ("cameras", "owls", "doorbells")
+                     for cam in self.homescreen.get(field, [])}
+            if request.path_qs not in known:
+                return web.json_response({"message": "no such picture"}, status=404)
+            return web.Response(body=self.picture, content_type="image/jpeg")
         return web.json_response({"message": "mock has no such route"}, status=404)
