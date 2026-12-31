@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 import uuid
 from typing import Awaitable, Callable
@@ -23,8 +24,10 @@ from blinkpy.blinkpy import Blink
 from blinkpy.helpers.constants import TIER_ENDPOINT
 from blinkpy.helpers.pkce import generate_pkce_pair
 from blinkpy.helpers.util import BlinkURLHandler
+from yarl import URL
 
 from .errors import BlinkChanged, BlinkUnreachable, NoPicture, NotSignedIn, PorchlightError
+from .wire import CLIP_PICTURE_PATH
 
 # blinkpy logs request addresses and, on a failed sign-in, part of Blink's
 # answer. None of it is porchlight's to print or keep.
@@ -220,6 +223,29 @@ class BlinkAdapter:
             raise BlinkUnreachable(f"Blink answered {status}.")
         if status not in (200, 202):
             raise BlinkChanged(f"Blink answered {status} to the request to delete the USB clips.")
+
+    def clip_picture_path(self, address) -> str | None:
+        """The path of a clip's picture, if the address Blink gave is one
+        porchlight will ask for: this account, Blink's own server, that exact
+        shape. Anything else is None, and is never sent."""
+        if not isinstance(address, str) or len(address) > 400:
+            return None
+        try:
+            url = URL(address)
+        except ValueError:  # not an address at all
+            return None
+        if url.is_absolute():
+            base = URL(self._blink.urls.base_url)
+            if url.scheme != "https" or url.host != base.host or url.port != 443:
+                return None
+        if url.query_string or url.fragment or "%" in url.raw_path:
+            return None
+        path = url.raw_path
+        if not re.fullmatch(CLIP_PICTURE_PATH, path, re.ASCII):
+            return None
+        if f"/accounts/{int(self._auth.account_id)}/" not in path:
+            return None
+        return path
 
     async def thumbnail(self, path: str) -> bytes:
         """The picture Blink already holds for a camera. Wakes nothing."""

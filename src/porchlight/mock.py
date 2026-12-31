@@ -227,6 +227,10 @@ class MockBlink:
             found = [clip for clip in self.clips if clip["created_at"][:19] >= since[:19]]
             found.sort(key=lambda clip: clip["created_at"], reverse=True)
             return web.json_response({"media": found, "page_size": 200, "pagination_key": None})
+        if request.method == "GET" and path.endswith("/thumbnail/contents"):
+            if not any(clip["thumbnail"] == path for clip in self.clips):
+                return web.json_response({"message": "no such picture"}, status=404)
+            return web.Response(body=self.picture, content_type="image/jpeg")
         if request.method == "DELETE" and path.endswith("/local_storage"):
             module = int(path.split("/")[-2])
             if module not in self.usb:

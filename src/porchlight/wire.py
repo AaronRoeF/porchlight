@@ -51,7 +51,7 @@ class Rule:
         elif not REST_HOST.fullmatch(host):
             return False
         # judge the path exactly as it will be sent: no percent-escapes, ASCII only
-        if "%" in url.raw_path or not re.fullmatch(self.path, url.raw_path, re.ASCII):
+        if "%" in url.raw_path or ".." in url.raw_path or not re.fullmatch(self.path, url.raw_path, re.ASCII):
             return False
         if self.query_exact and sorted(key for key, _value in url.query.items()) != sorted(self.query_keys):
             return False
@@ -93,6 +93,14 @@ CLIP_RULES: tuple[Rule, ...] = (
     Rule("clip_list", "POST", "rest", r"/api/v4/accounts/[0-9]+/media",
          query_keys=("start_time",), query_exact=True,
          query_value=r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"),
+)
+
+# The one still picture Blink keeps for a clip. Held only by `porchlight
+# clip-picture`, after the owner has turned pictures on. The clip's video is
+# on no list.
+CLIP_PICTURE_PATH = r"/api/v[0-9]+/accounts/[0-9]+/media/EVM-[A-Za-z0-9-]{1,120}/thumbnail/contents"
+CLIP_PICTURE_RULES: tuple[Rule, ...] = (
+    Rule("clip_picture", "GET", "rest", CLIP_PICTURE_PATH),
 )
 
 # Arming and disarming a system. Held only by `porchlight arm` and `porchlight

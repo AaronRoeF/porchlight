@@ -14,3 +14,6 @@
 ## [2026-12-31] — v0.0.5 — clips: list recent clips and what Blink saw in them
 - Source commit: efdc4f0
 
+## [2026-12-31] — v0.0.6 — clip-picture saves the still picture Blink keeps for one clip, behind the pictures switch
+- Source commit: fcc931d
+

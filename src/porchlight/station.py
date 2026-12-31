@@ -19,7 +19,7 @@ from typing import Callable
 from . import paths
 from .budget import Budget
 from .errors import (BlinkChanged, ControlsOff, NoPicture, NotSignedIn, PicturesOff,
-                     NoUsbDrive, SyncModuleOffline, UnknownCamera, UnknownSystem)
+                     NoUsbDrive, SyncModuleOffline, UnknownCamera, UnknownClip, UnknownSystem)
 from .wire import READ_RULES, THUMBNAIL_PATH, GuardedSession
 
 STATUS_MAX_AGE_SECONDS = 60
@@ -350,6 +350,48 @@ class Station:
                 "more": bool(body.get("pagination_key")) or len(body["media"]) > MAX_CLIPS,
                 "budget_left_this_hour": self.budget.remaining()}
 
+    def _picture_folder(self, name: str) -> Path:
+        """A folder for saved pictures. Never a link: a picture is written
+        only inside porchlight's own folder."""
+        top = self.home / "pictures"
+        for folder in (top, top / name):
+            if folder.is_symlink():
+                raise NoPicture(f"{folder} is a link. porchlight will not save a picture "
+                                "through it; remove the link and try again.")
+            paths.ensure(folder)
+        return top / name
+
+    async def clip_picture(self, clip_id: int, minutes: int = 24 * 60) -> dict:
+        """Save the one still picture Blink keeps for a clip. Two calls: the
+        clip list, then the picture. The clip's video is not fetched."""
+        if not self.pictures_on():
+            raise PicturesOff()
+        if not self._record:
+            raise NotSignedIn()
+        minutes = max(1, min(int(minutes), MAX_CLIP_MINUTES))
+        wanted = None if isinstance(clip_id, bool) or not isinstance(clip_id, int) else clip_id
+        if wanted is None or not 0 < wanted < 10 ** 18:
+            raise UnknownClip(f"No clip {str(clip_id)[:40]} in the last {minutes} minutes.")
+        folder = self._picture_folder("_clips")  # no system's key can start with _
+        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self._clock() - minutes * 60))
+        adapter = await self._blink()
+        body = await adapter.clip_list(since)
+        entry = next((item for item in body["media"][:MAX_CLIPS]
+                      if isinstance(item, dict) and type(item.get("id")) is int
+                      and item["id"] == wanted), None)
+        if entry is None or entry.get("deleted"):
+            raise UnknownClip(f"No clip {clip_id} in the last {minutes} minutes.")
+        path = adapter.clip_picture_path(entry.get("thumbnail"))
+        if path is None:
+            raise NoPicture("Blink gave no picture address porchlight will ask for.")
+        picture = await adapter.thumbnail(path)
+        target = folder / f"{int(clip_id)}.jpg"
+        paths.write_private(target, picture)
+        return {"clip": int(clip_id), "path": str(target), "bytes": len(picture),
+                "at": clean(entry.get("created_at") or "", 40),
+                "camera": (f"{slug(clean(entry.get('network_name', '')))}"
+                           f"/{slug(clean(entry.get('device_name', '')))}")}
+
     async def snapshot(self, key: str) -> dict:
         """Save the picture Blink already holds for a camera. Wakes nothing:
         the camera is not asked to take a new one."""
@@ -364,7 +406,7 @@ class Station:
         if not address:
             raise NoPicture()
         taken = int(_THUMBNAIL.fullmatch(address).group(1))
-        folder = paths.ensure(paths.ensure(self.home / "pictures") / key.split("/")[0])
+        folder = self._picture_folder(key.split("/")[0])
         target, stamp = folder / f"{key.split('/')[1]}.jpg", folder / f"{key.split('/')[1]}.ts"
         source = "disk"
         try:

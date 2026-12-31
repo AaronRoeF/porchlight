@@ -81,6 +81,13 @@ class NoUsbDrive(PorchlightError):
     fix = "Run `porchlight status --fresh` and check the USB drive line for that system."
 
 
+class UnknownClip(PorchlightError):
+    """No clip with that number in the time asked for."""
+
+    code = "unknown_clip"
+    fix = "Run `porchlight clips --json` and use an `id` from it; add --since to look further back."
+
+
 class NoPicture(PorchlightError):
     """Blink holds no picture for this camera yet."""
 

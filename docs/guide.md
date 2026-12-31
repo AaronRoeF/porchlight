@@ -29,13 +29,15 @@ To try it without installing or signing in:
 | `porchlight pictures` | Says whether saving pictures is on. `on` and `off` change it | none |
 | `porchlight snapshot <camera>` | Saves the latest picture Blink holds for a camera | one, or none if that picture is already saved |
 | `porchlight clips` | Lists recent clips: when, which camera, how long, what Blink saw | one |
+| `porchlight clip-picture <id>` | Saves the still picture Blink keeps for one clip | two |
 | `porchlight controls` | Says whether arming, disarming and erasing a USB drive is on. `on` and `off` change it | none |
 | `porchlight arm <system>` / `disarm <system>` | Arms or disarms one system | one or two |
 | `porchlight erase-usb <system>` | Deletes every clip on that system's USB drive | two or three |
 | `porchlight logout` | Removes the sign-in, cached status and saved pictures | none |
 | `porchlight mcp` | Serves your agent over MCP (stdio) | as the tools are called |
 
-`cameras`, `status`, `pictures`, `snapshot`, `clips` and `demo` take `--json`.
+`cameras`, `status`, `pictures`, `snapshot`, `clips`, `clip-picture` and `demo`
+take `--json`.
 `cameras` and `status` take `--fresh` to skip the 60-second cache.
 
 ### Sign in
@@ -118,6 +120,23 @@ It reads the list and nothing else: no clip is fetched, saved or deleted,
 and the answer holds no address of a clip. The MCP server has no clip
 tool, so the list does not go to an AI model unless your agent runs the
 command itself.
+
+### A clip's picture
+
+    porchlight clips --json          # each clip has an id
+    porchlight clip-picture 3001
+
+Saves the one still picture Blink keeps for that clip under
+`pictures/_clips/` in porchlight's folder, in a file only you can read, and
+prints where it put it. It needs pictures on (`porchlight pictures on`),
+and `logout` deletes it with the rest. `--since` says how far back to look
+for the clip, in minutes (default 1440, a day).
+
+The picture is one frame, usually from the first moment of motion, so the
+person or thing that set the camera off may be only partly in view. The
+clip's video is never fetched: porchlight has no request for it. The
+address Blink gives for the picture is checked before use: it must be on
+Blink's own server, for your account, in the one shape porchlight knows.
 
 ### Arm and disarm
 
@@ -206,7 +225,8 @@ from the MCP tools, the same facts come back as `error`, `message` and
 | `unknown_system` | No system by that name | Run `porchlight status --json` |
 | `no_usb_drive` | No Sync Module on that system reports a USB drive | Run `porchlight status --fresh` |
 | `sync_module_offline` | The Sync Module cannot be reached | Check its power and WiFi |
-| `no_picture` | Blink holds no picture for that camera | Take one in the Blink app |
+| `no_picture` | Blink holds no picture for that camera or clip | For a camera, take one in the Blink app; a clip may simply have none |
+| `unknown_clip` | No clip with that id in the time asked for | Run `porchlight clips --json`; add `--since` |
 | `unknown_camera` | No camera by that name | Run `porchlight cameras` |
 | `rate_limited` | The hourly call limit is spent | Wait for the time given |
 | `blink_unreachable` | Blink's servers did not answer | Try again later |
@@ -222,8 +242,8 @@ from the MCP tools, the same facts come back as `error`, `message` and
   stored picture. The list is in
   [`src/porchlight/wire.py`](../src/porchlight/wire.py). Anything else is
   refused before a connection opens, so it cannot delete or change a
-  setting. `clips`, `arm`, `disarm` and `erase-usb` each hold a request of
-  their own.
+  setting. `clips`, `clip-picture`, `arm`, `disarm` and `erase-usb` each hold a
+  request of their own.
 - **No background work.** Nothing runs unless you or your agent run it.
 - **A call limit.** At least two seconds between calls and at most 120 an
   hour, across every porchlight process on the machine.

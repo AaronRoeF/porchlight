@@ -285,6 +285,19 @@ async def _run(args) -> int:
             result["clips"] = [clip for clip in result["clips"] if "person" in clip["detected"]]
         print(json.dumps(result, indent=2)) if args.json else print_clips(result)
         return 0
+    if args.command == "clip-picture":
+        from .wire import CLIP_PICTURE_RULES, CLIP_RULES, READ_RULES
+
+        async with Station(home, record=store.load(), save_record=store.save, load_record=store.load,
+                           rules=READ_RULES + CLIP_RULES + CLIP_PICTURE_RULES) as station:
+            result = await station.clip_picture(args.clip, args.since)
+        if args.json:
+            print(json.dumps(result, indent=2))
+        else:
+            print(result["path"])
+            print(f"(the picture Blink keeps for clip {result['clip']}, {result['camera']}, "
+                  f"{result['at']}; {result['bytes']} bytes)")
+        return 0
     if args.command == "snapshot":
         async with Station(home, record=store.load(), save_record=store.save,
                            load_record=store.load) as station:
@@ -317,6 +330,7 @@ def main(argv: list[str] | None = None) -> int:
                        ("pictures", "show, or turn on or off, saving camera pictures"),
                        ("snapshot", "save the latest picture Blink holds for a camera"),
                        ("clips", "list recent clips: when, which camera, and what Blink saw"),
+                       ("clip-picture", "save the still picture Blink keeps for a clip (pictures must be on)"),
                        ("controls", "show, or turn on or off, arming, disarming and erasing a USB drive"),
                        ("arm", "arm a system (controls must be on)"),
                        ("disarm", "disarm a system (controls must be on)"),
@@ -340,6 +354,10 @@ def main(argv: list[str] | None = None) -> int:
                              help="how far back to look (default 60, at most 10080)")
             cmd.add_argument("--person", action="store_true",
                              help="only clips Blink marked as showing a person")
+        if name == "clip-picture":
+            cmd.add_argument("clip", type=int, help="a clip's id, from `porchlight clips --json`")
+            cmd.add_argument("--since", type=int, default=1440, metavar="MINUTES",
+                             help="how far back to look for the clip (default 1440)")
         if name == "snapshot":
             cmd.add_argument("camera", help="as listed by `porchlight cameras`, e.g. house/front-door")
         if name in ("cameras", "status"):

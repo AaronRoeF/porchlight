@@ -62,6 +62,10 @@ turn pictures on, and the MCP server does not serve pictures yet.
 what Blink says it saw (for example `person`). It reads the list only. It
 does not fetch, save or delete a clip, and the MCP server has no clip tool.
 
+`clip-picture <id>` saves the one still picture Blink keeps for a clip, next
+to your other saved pictures. It needs pictures on, like `snapshot`. The
+clip's video is never fetched.
+
 ## Give it to your agent
 
     porchlight mcp --print-config     # a block for your MCP client's config
@@ -84,7 +88,8 @@ Every answer says how old it is.
   before a connection opens. Signed in, the list has five entries: refresh
   the token, look up the account's region, read the home screen, read a
   Sync Module's USB drive report, fetch a camera's stored picture. `clips`
-  adds one that reads the clip list, `arm`
+  adds one that reads the clip list, `clip-picture` adds one that fetches a
+  clip's still picture, `arm`
   and `disarm` add the two arm and disarm requests, `erase-usb` adds one
   delete request, and nothing else holds them. `login`
   uses a second list of its own, the sign-in pages, which cannot read
