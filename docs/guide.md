@@ -5,7 +5,7 @@ Amazon. It talks to Blink's servers through the community
 [blinkpy](https://github.com/fronzbot/blinkpy) library, and Blink can
 change or block that at any time.
 
-This guide covers version 0.0.3. Every name and number in the examples is
+This guide covers version 0.0.4. Every name and number in the examples is
 invented: it is the output of `porchlight demo`.
 
 ## Install
@@ -28,6 +28,9 @@ To try it without installing or signing in:
 | `porchlight status` | Armed state, Sync Modules with their USB drive, and cameras for each system | same |
 | `porchlight pictures` | Says whether saving pictures is on. `on` and `off` change it | none |
 | `porchlight snapshot <camera>` | Saves the latest picture Blink holds for a camera | one, or none if that picture is already saved |
+| `porchlight controls` | Says whether arming, disarming and erasing a USB drive is on. `on` and `off` change it | none |
+| `porchlight arm <system>` / `disarm <system>` | Arms or disarms one system | one or two |
+| `porchlight erase-usb <system>` | Deletes every clip on that system's USB drive | two or three |
 | `porchlight logout` | Removes the sign-in, cached status and saved pictures | none |
 | `porchlight mcp` | Serves your agent over MCP (stdio) | as the tools are called |
 
@@ -40,9 +43,10 @@ To try it without installing or signing in:
 
 Run it in a terminal. It refuses to run from a script, a pipe or an agent,
 because the password must be typed by a person. The password goes to
-Blink's sign-in page once and is not saved. What is saved is a token, in
-your operating system's secret store (the macOS Keychain, or the Secret
-Service on a Linux desktop).
+Blink's sign-in page once and is not saved. What is saved is a sign-in
+record: a token, your account email, and the account and device IDs Blink
+issued. It goes in your operating system's secret store (the macOS
+Keychain, or the Secret Service on a Linux desktop).
 
 ### List cameras
 
@@ -92,6 +96,37 @@ always gives its age. Asking for the same picture twice costs no call.
 Pictures are saved under porchlight's folder in `pictures/<system>/`, in
 files only you can read. `porchlight logout` deletes them.
 
+### Arm and disarm
+
+Off until you turn it on. The same switch also allows `erase-usb`:
+
+    porchlight controls on
+    porchlight disarm maple-house
+    porchlight arm maple-house --confirm maple-house
+
+`controls on` and `controls off` refuse to run outside a terminal. Every `arm` and `disarm` needs the system named twice: either
+you type it again when asked, or you pass `--confirm` with the same name.
+The name is the part before the slash in `porchlight cameras`. Blink
+applies the change a moment later; `porchlight status --fresh` shows it.
+
+### Erase a USB drive's clips
+
+    porchlight erase-usb maple-house
+
+This asks the Sync Module to delete every clip on its USB drive. It cannot
+be undone. It needs controls on, and it always asks you to type the
+system's name at a terminal: `--confirm` is not accepted for it. It only
+asks a Sync Module that reports a USB drive. It
+works when the drive is full and the clip list reads empty. It does not
+format the drive: porchlight has no request for that. The Sync Module does
+the work in its own time, so check `porchlight status --fresh` afterwards.
+
+The switch is a file in porchlight's folder, not a lock. If your agent can
+run commands on your machine, turning controls on lets it arm and disarm
+too, and a program running as you could turn the switch on itself. Turn
+controls off when you are done. The MCP server itself has no tool for any
+of this.
+
 ## Use it from an AI agent
 
     porchlight mcp --print-config
@@ -106,18 +141,29 @@ before you sign in.
 | `blink_get_status` | Armed state, Sync Modules and cameras, with how old the answer is |
 
 Both are read-only. The MCP server does not serve pictures in this version.
-Camera names, armed state and battery levels do go to whatever AI model
-your agent uses.
+What the tools return does go to whatever AI model your agent uses:
+system, Sync Module and camera names, Blink's numeric ID for each, armed
+state, battery, temperature, WiFi strength, motion detection on or off,
+when each last checked in, and the USB drive report. Your account ID,
+email and picture addresses are not returned.
 
 ## Where things are kept
 
 | What | Where |
 |---|---|
-| Sign-in token | the operating system's secret store |
+| Sign-in record | the operating system's secret store |
 | Cached status, call counter, saved pictures | macOS: `~/Library/Application Support/porchlight`; Linux: `~/.local/share/porchlight` |
 
 Set `PORCHLIGHT_HOME` to use another folder. The folder and its files are
 readable only by you.
+
+On a machine with no secret store, such as a server, `login` stops with
+`no_secret_store`. Setting `PORCHLIGHT_SECRETS=file` keeps the sign-in
+record in a file in that folder instead, readable only by you. porchlight
+never does this unless you set it.
+
+`logout` removes the sign-in record, the cached status and the saved
+pictures, and turns `pictures` and `controls` back off.
 
 ## Errors
 
@@ -128,14 +174,22 @@ from the MCP tools, the same facts come back as `error`, `message` and
 | Code | Meaning | Fix |
 |---|---|---|
 | `not_signed_in` | No usable sign-in on this machine | Run `porchlight login` yourself |
+| `sign_in_failed` | Blink did not accept the sign-in | Check the email, password and PIN, then run `porchlight login` again |
+| `no_secret_store` | This machine has no secret store | Set `PORCHLIGHT_SECRETS=file`, or use a desktop session |
 | `needs_a_person` | The step must be typed at a terminal | Run it yourself in a terminal |
 | `pictures_off` | Saving pictures is off | Run `porchlight pictures on` yourself |
+| `controls_off` | Arming and disarming is off | Run `porchlight controls on` yourself |
+| `needs_confirmation` | The system was not named a second time | Add `--confirm <system>` |
+| `unknown_system` | No system by that name | Run `porchlight status --json` |
+| `no_usb_drive` | No Sync Module on that system reports a USB drive | Run `porchlight status --fresh` |
+| `sync_module_offline` | The Sync Module cannot be reached | Check its power and WiFi |
 | `no_picture` | Blink holds no picture for that camera | Take one in the Blink app |
 | `unknown_camera` | No camera by that name | Run `porchlight cameras` |
 | `rate_limited` | The hourly call limit is spent | Wait for the time given |
 | `blink_unreachable` | Blink's servers did not answer | Try again later |
 | `blink_changed` | Blink answered in a shape porchlight does not know | Upgrade; open an issue if it persists |
-| `wire_refused` | A request that is not on the list was stopped | It was not sent; report it as a bug |
+| `wire_refused` | A request that is not on the list was stopped | It was not sent; report it as a bug. The message has the numbers in the address replaced by `N` |
+| `internal` | From the MCP tools only: something unexpected failed inside porchlight | Report it as a bug |
 
 ## Limits it keeps
 
@@ -144,8 +198,8 @@ from the MCP tools, the same facts come back as `error`, `message` and
   screen, read a Sync Module's USB drive report, and fetch a camera's
   stored picture. The list is in
   [`src/porchlight/wire.py`](../src/porchlight/wire.py). Anything else is
-  refused before a connection opens, so it cannot arm, disarm, delete or
-  change a setting.
+  refused before a connection opens, so it cannot delete or change a
+  setting. `arm`, `disarm` and `erase-usb` each hold a request of their own.
 - **No background work.** Nothing runs unless you or your agent run it.
 - **A call limit.** At least two seconds between calls and at most 120 an
   hour, across every porchlight process on the machine.
@@ -158,3 +212,6 @@ problem, see [SECURITY.md](../SECURITY.md).
 
 Asking a camera to take a new picture, listing and copying clips, a health
 check command, and pictures over MCP.
+
+`arm`, `disarm` and `erase-usb` are new in this version and have only been
+tested against the mock, not yet against a real account.

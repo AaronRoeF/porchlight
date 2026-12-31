@@ -102,10 +102,22 @@ def test_sign_in_routes_are_not_reachable():
         assert permitted(method, OAUTH + path) is None
 
 
-def test_session_has_only_get_post_close():
+def test_session_has_only_get_post_delete_close():
     session = GuardedSession()
-    for name in ("put", "delete", "patch", "head", "request", "ws_connect"):
+    for name in ("put", "patch", "head", "request", "ws_connect"):
         assert not hasattr(session, name)
+
+
+def test_an_everyday_session_refuses_every_delete():
+    async def run():
+        session = GuardedSession()
+        for path in ("/api/v1/accounts/1/networks/2/sync_modules/3/local_storage",
+                     "/api/v3/accounts/1001/homescreen", "/api/v1/users/tier_info"):
+            with pytest.raises(WireRefused):
+                await session.delete(REST + path)
+        assert session.sent == []
+        await session.close()
+    asyncio.run(run())
 
 
 def test_session_refuses_before_any_connection():
@@ -142,10 +154,13 @@ REFUSED = {
     "request_sync_events", "request_video_count", "request_videos", "request_clips",
     "request_cameras", "request_camera_info", "request_camera_usage",
     "request_camera_sensors", "request_doorbell_config",
-    "request_get_config",
+    "request_get_config", "request_homescreen_v4",
+    # destructive or hardware commands on a Sync Module's USB drive
+    "request_local_storage_delete_all", "request_local_storage_format",
+    "request_local_storage_eject", "request_local_storage_mount",
 }
 NOT_VIA_BLINK = {"request_login", "request_tier"}  # take auth, covered by other tests
-PLUMBING = {"http_get", "http_post", "wait_for_command"}
+PLUMBING = {"http_get", "http_post", "http_delete", "wait_for_command"}
 SIGN_IN = {"oauth_authorize_request", "oauth_exchange_code_for_token",
            "oauth_get_authorization_code", "oauth_get_signin_page", "oauth_signin",
            "oauth_verify_2fa", "oauth_refresh_token"}  # only the last is ever called
@@ -248,3 +263,15 @@ def test_the_picture_request_is_permitted_only_in_its_exact_shape():
         ("GET", REST + "/api/v3/accounts/1/homescreen?ts=1"),   # no other request gains a query
     ):
         assert permitted(method, url) is None, (method, url)
+
+
+def test_a_refusal_does_not_carry_account_or_device_numbers():
+    from yarl import URL
+    from porchlight.wire import READ_RULES, WireRefused, check
+
+    url = URL(f"{REST}/api/v1/accounts/1001/networks/5001/camera/9001/config")
+    with pytest.raises(WireRefused) as refused:
+        check("POST", url, None, READ_RULES)
+    text = str(refused.value)
+    assert "accounts/N/networks/N/camera/N/config" in text
+    assert "1001" not in text and "5001" not in text and "9001" not in text

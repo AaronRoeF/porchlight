@@ -160,3 +160,14 @@ def test_logout_removes_saved_pictures(tmp_path):
     (tmp_path / "pictures" / "a" / "b.jpg").write_bytes(b"x")
     logout(MemoryStore({"refresh_token": "x"}), tmp_path)
     assert not (tmp_path / "pictures").exists()
+
+
+def test_logout_turns_pictures_and_controls_back_off(tmp_path):
+    from porchlight.cli import logout
+    from porchlight.store import MemoryStore
+
+    for switch in ("pictures.on", "controls.on"):
+        (tmp_path / switch).write_text("")
+    logout(MemoryStore({"refresh_token": "x"}), tmp_path)
+    assert not (tmp_path / "pictures.on").exists()
+    assert not (tmp_path / "controls.on").exists()

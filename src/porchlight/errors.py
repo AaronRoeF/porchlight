@@ -46,6 +46,41 @@ class PicturesOff(PorchlightError):
     fix = "The owner runs `porchlight pictures on` in a terminal."
 
 
+class ControlsOff(PorchlightError):
+    """Controls are off on this machine, so porchlight cannot arm, disarm or erase a USB drive. The owner can turn them on by running `porchlight controls on` in a terminal. I cannot change this."""
+
+    code = "controls_off"
+    fix = "The owner runs `porchlight controls on` in a terminal."
+
+
+class NeedsConfirmation(PorchlightError):
+    """This command needs the system named a second time."""
+
+    code = "needs_confirmation"
+    fix = "Repeat the system's name with --confirm, exactly as `porchlight status --json` gives its key."
+
+
+class UnknownSystem(PorchlightError):
+    """No system by that name."""
+
+    code = "unknown_system"
+    fix = "Run `porchlight status --json` to see each system's key."
+
+
+class SyncModuleOffline(PorchlightError):
+    """That system's Sync Module is offline, so it cannot be told to do anything."""
+
+    code = "sync_module_offline"
+    fix = "Check its power and WiFi, then run `porchlight status --fresh`."
+
+
+class NoUsbDrive(PorchlightError):
+    """No Sync Module on that system reports a USB drive, so nothing was erased."""
+
+    code = "no_usb_drive"
+    fix = "Run `porchlight status --fresh` and check the USB drive line for that system."
+
+
 class NoPicture(PorchlightError):
     """Blink holds no picture for this camera yet."""
 

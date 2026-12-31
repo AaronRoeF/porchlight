@@ -1,6 +1,7 @@
 # porchlight
 
-Read-only access to your own Blink cameras, for you and your AI agent.
+See your own Blink cameras, from the command line and from your AI agent.
+Read-only unless you turn controls on yourself.
 
     $ porchlight cameras
     CAMERA                  KIND    MOTION  BATTERY  TEMP  LAST UPDATE
@@ -15,9 +16,12 @@ private one the Blink app uses, through the open-source
 block it at any time, and using it may be against Blink's terms: read them
 and decide for yourself.
 
-**Early.** Version 0.0.3 lists cameras, shows status (including how full a Sync
+**Early.** Version 0.0.4 lists cameras, shows status (including how full a Sync
 Module's USB drive is) and saves the latest
-picture Blink holds for a camera. Clips are not built yet, and neither is
+picture Blink holds for a camera. It can arm and disarm a system, and delete the
+clips on a Sync Module's USB drive, once you turn that on (new in this
+version, and tested only against the mock so far).
+Clips are not built yet, and neither is
 asking a camera to take a new picture. Every test runs against a mock of
 Blink's servers; the author also uses it against one real account.
 
@@ -41,6 +45,12 @@ Blink.
     porchlight snapshot house/front-door    # a name from `porchlight cameras`
     porchlight logout
 
+To arm or disarm a system:
+
+    porchlight controls on                              # off until you turn it on
+    porchlight disarm maple-house                       # asks you to type the name again
+    porchlight arm maple-house --confirm maple-house    # or name it twice up front
+
 `snapshot` saves the picture Blink already has for that camera and prints
 where it put it and when it was taken. It does not wake the camera, so the
 picture can be hours or days old. Pictures are saved in porchlight's own
@@ -57,11 +67,20 @@ Every answer says how old it is.
 
 ## What it will not do
 
-- **Arm, disarm, delete or change a setting.** Every request is checked
+- **Arm or disarm unless you say so, twice.** Controls are off until you
+  run `porchlight controls on` in a terminal. After that, `porchlight arm`
+  and `porchlight disarm` still need the system named a second time. The
+  MCP server has no arm or disarm tool.
+- **Erase a USB drive's clips unless you say so, twice.** `porchlight
+  erase-usb` needs controls on, and the system's name typed at a terminal
+  every time. It never formats the drive.
+- **Delete anything else or change a setting.** Every request is checked
   against a short list in [`src/porchlight/wire.py`](src/porchlight/wire.py)
   before a connection opens. Signed in, the list has five entries: refresh
   the token, look up the account's region, read the home screen, read a
-  Sync Module's USB drive report, fetch a camera's stored picture. `login`
+  Sync Module's USB drive report, fetch a camera's stored picture. `arm`
+  and `disarm` add the two arm and disarm requests, `erase-usb` adds one
+  delete request, and nothing else holds them. `login`
   uses a second list of its own, the sign-in pages, which cannot read
   cameras. A test calls
   every request blinkpy can build and fails if one is not classified.
@@ -82,8 +101,16 @@ Every answer says how old it is.
   Service on a Linux desktop). Any program running as you that can read
   that store can use the token for anything Blink's servers allow,
   including what porchlight refuses to do.
-- Camera names, armed state and battery levels are sent to whatever AI
-  model your agent uses when it calls the tools.
+- The controls and pictures switches are files in porchlight's folder,
+  not a lock. Once controls are on, any program that can run commands as
+  you, including an agent with a shell, can arm and disarm. A program
+  running as you could also turn the switch on itself. Turn controls off
+  when you are done: `porchlight controls off`.
+- What the tools return is sent to whatever AI model your agent uses:
+  system, Sync Module and camera names, Blink's numeric ID for each,
+  armed state, battery, temperature, WiFi strength, motion detection on
+  or off, when each last checked in, and the USB drive report. Your
+  account ID, email and picture addresses are not returned.
 - Saved pictures are ordinary files. Any program running as you can read
   them.
 - `logout` removes the sign-in from your machine. It does not yet end the

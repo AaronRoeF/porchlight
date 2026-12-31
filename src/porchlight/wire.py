@@ -2,8 +2,9 @@
 
 Every request porchlight may send to Blink is named here. Anything else is
 refused before a connection opens: other hosts, other paths, other methods,
-unlisted query strings, redirects. Arm, disarm, delete, settings, motion on or off
-and live view are absent, so they cannot be sent.
+unlisted query strings, redirects. Settings, motion on or off, formatting a drive
+and live view are absent, so they cannot be sent. Arm, disarm and erasing a USB
+drive's clips are on lists of their own that only those commands hold.
 
 The list grows only when a feature that needs a request is built, and the
 tests in tests/test_wire.py classify every request blinkpy knows how to make.
@@ -81,6 +82,21 @@ READ_RULES: tuple[Rule, ...] = (
     Rule("thumbnail", "GET", "rest", THUMBNAIL_PATH, query_keys=("ts", "ext")),
 )
 
+# Arming and disarming a system. Held only by `porchlight arm` and `porchlight
+# disarm`, after the owner has turned controls on and confirmed the system.
+ARM_RULES: tuple[Rule, ...] = (
+    Rule("arm", "POST", "rest", r"/api/v1/accounts/[0-9]+/networks/[0-9]+/state/arm"),
+    Rule("disarm", "POST", "rest", r"/api/v1/accounts/[0-9]+/networks/[0-9]+/state/disarm"),
+)
+
+# Deleting every clip on a Sync Module's USB drive. Held only by `porchlight
+# erase-usb`, after the owner has turned controls on and confirmed the system.
+# Formatting the drive is on no list.
+USB_ERASE_RULES: tuple[Rule, ...] = (
+    Rule("usb_delete_all", "DELETE", "rest",
+         r"/api/v1/accounts/[0-9]+/networks/[0-9]+/sync_modules/[0-9]+/local_storage"),
+)
+
 
 # Requests only `porchlight login` may send, in a session of its own that a
 # person at a terminal starts. The password travels in `signin` and nowhere else.
@@ -98,23 +114,30 @@ _REDIRECTS = (301, 302, 303, 307, 308)
 _MAX_HOPS = 4
 
 
+def _masked(path: str) -> str:
+    """The path with every run of digits replaced, so a refusal that gets
+    pasted into a bug report does not carry account or device numbers."""
+    return re.sub(r"\d+", "N", path)
+
+
 def check(method: str, url: URL, data, rules: Iterable[Rule]) -> Rule:
     """Return the rule that permits this request, or raise WireRefused."""
     if url.scheme != "https" or url.port != 443 or url.user or url.password:
         raise WireRefused(f"refused {method} to {url.host}: not plain https")
+    where = f"{url.host}{_masked(url.path)}"
     if url.fragment:
-        raise WireRefused(f"refused {method} {url.host}{url.path}: fragment not permitted")
+        raise WireRefused(f"refused {method} {where}: fragment not permitted")
     for rule in rules:
         if rule.matches(method, url, data):
             return rule
-    raise WireRefused(f"refused {method} {url.host}{url.path}: not on the wire list")
+    raise WireRefused(f"refused {method} {where}: not on the wire list")
 
 
 class GuardedSession:
     """The only HTTP object the adapter and blinkpy ever hold.
 
-    It is deliberately not an aiohttp session: it has `get`, `post` and
-    `close` and nothing else, so a call porchlight did not plan for fails
+    It is deliberately not an aiohttp session: it has `get`, `post`, `delete`
+    and `close` and nothing else, so a call porchlight did not plan for fails
     instead of being sent.
 
     `mock_base` is for tests and `porchlight demo`: after the same check,
@@ -179,6 +202,9 @@ class GuardedSession:
 
     async def post(self, url, **kw):
         return await self._send("POST", url, **kw)
+
+    async def delete(self, url, **kw):
+        return await self._send("DELETE", url, **kw)
 
     async def close(self):
         if self._inner is not None:

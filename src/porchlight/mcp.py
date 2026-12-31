@@ -33,8 +33,8 @@ TOOLS = [
      "inputSchema": _FRESH},
     {"name": "blink_get_status", "annotations": {"title": "System status", **_READ_ONLY},
      "description": "Each Blink system's armed or disarmed state, its Sync Module (online, local "
-                    "storage) and cameras, plus calls left this hour. Read-only: porchlight "
-                    "cannot arm, disarm or change anything.",
+                    "storage, USB drive) and cameras, plus calls left this hour. Read-only: this "
+                    "server cannot arm, disarm or change anything.",
      "inputSchema": _FRESH},
 ]
 

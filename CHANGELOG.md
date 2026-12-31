@@ -8,3 +8,6 @@
 ## [2026-12-26] — v0.0.3 — Snapshots of the picture Blink already holds, USB drive report in status, and a full guide
 - Source commit: ad87210
 
+## [2026-12-31] — v0.0.4 — Arm, disarm and erase a USB drive's clips behind an owner switch; blinkpy 0.27.0; fixes from a security and privacy review
+- Source commit: 0b3f49e
+

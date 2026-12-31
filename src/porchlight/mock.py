@@ -3,9 +3,9 @@
 Used by the tests and by `porchlight demo`. Nothing here came from a real
 account: the houses, cameras, serials and tokens are invented.
 
-Two invented systems cover the two ways a Blink system stores clips:
-  Maple House  - clips kept in Blink's cloud
-  Cedar Cabin  - clips kept on a USB drive in the Sync Module
+Two invented systems cover a Sync Module with and without a USB drive:
+  Maple House  - no USB drive in the Sync Module
+  Cedar Cabin  - a USB drive in the Sync Module
 """
 
 from __future__ import annotations
@@ -195,6 +195,20 @@ class MockBlink:
             return web.json_response({"tier": "mock", "account_id": ACCOUNT_ID})
         if request.method == "GET" and path == f"/api/v3/accounts/{ACCOUNT_ID}/homescreen":
             return web.json_response(self.homescreen)
+        if request.method == "POST" and path.rsplit("/", 1)[-1] in ("arm", "disarm") \
+                and path.startswith(f"/api/v1/accounts/{ACCOUNT_ID}/networks/"):
+            wanted = int(path.split("/")[-3])
+            for net in self.homescreen["networks"]:
+                if net["id"] == wanted:
+                    net["armed"] = path.endswith("/arm")
+                    return web.json_response({"id": 1, "network_id": wanted, "state": "new"})
+            return web.json_response({"message": "no such network"}, status=404)
+        if request.method == "DELETE" and path.endswith("/local_storage"):
+            module = int(path.split("/")[-2])
+            if module not in self.usb:
+                return web.json_response({"message": "no such module"}, status=404)
+            self.usb[module].update(usb_storage_used=0, usb_storage_full=False)
+            return web.json_response({"id": 2, "state": "new"})
         if request.method == "GET" and path.endswith("/local_storage/status"):
             module = int(path.split("/")[-3])
             if module not in self.usb:

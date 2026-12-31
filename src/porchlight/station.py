@@ -17,7 +17,8 @@ from typing import Callable
 
 from . import paths
 from .budget import Budget
-from .errors import BlinkChanged, NoPicture, NotSignedIn, PicturesOff, UnknownCamera
+from .errors import (BlinkChanged, ControlsOff, NoPicture, NotSignedIn, PicturesOff,
+                     NoUsbDrive, SyncModuleOffline, UnknownCamera, UnknownSystem)
 from .wire import READ_RULES, THUMBNAIL_PATH, GuardedSession
 
 STATUS_MAX_AGE_SECONDS = 60
@@ -28,6 +29,33 @@ _THUMBNAIL = re.compile(THUMBNAIL_PATH + r"\?ts=([0-9]{1,12})&ext=[a-z0-9]{0,5}"
 
 def slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-") or "unnamed"
+
+
+def _unique(pairs) -> dict:
+    """identity -> key. Two names that reduce to the same key each get their
+    Blink number appended, so a key never stands for two things."""
+    pairs = list(pairs)
+    seen: dict[str, int] = {}
+    for _identity, base, _number in pairs:
+        seen[base] = seen.get(base, 0) + 1
+    return {identity: (base if seen[base] == 1 else f"{base}-{number}")
+            for identity, base, number in pairs}
+
+
+def _keys(home: dict) -> tuple[dict, dict]:
+    """(network id -> key, (field, camera id) -> key) for one home screen."""
+    nets = _unique((int(n["id"]), slug(n["name"]), int(n["id"])) for n in home.get("networks") or [])
+    by_net: dict[int, list] = {}
+    for field, _kind in _KINDS:
+        for cam in home.get(field) or []:
+            by_net.setdefault(int(cam["network_id"]), []).append(
+                ((field, int(cam["id"])), slug(cam["name"]), int(cam["id"])))
+    cams = {}
+    for net_id, pairs in by_net.items():
+        if net_id in nets:
+            for identity, key in _unique(pairs).items():
+                cams[identity] = f"{nets[net_id]}/{key}"
+    return nets, cams
 
 
 def _field(value):
@@ -47,8 +75,9 @@ def clean(text, limit: int = 80) -> str:
 def normalise(home: dict) -> list[dict]:
     """Blink's home screen, reduced to what porchlight shows. Read-only facts."""
     try:
+        net_keys, cam_keys = _keys(home)
         networks = {
-            int(n["id"]): {"id": int(n["id"]), "name": clean(n["name"]), "key": slug(n["name"]),
+            int(n["id"]): {"id": int(n["id"]), "name": clean(n["name"]), "key": net_keys[int(n["id"])],
                            "armed": bool(n.get("armed")), "sync_modules": [], "cameras": []}
             for n in home["networks"]
         }
@@ -69,7 +98,7 @@ def normalise(home: dict) -> list[dict]:
                 signals = cam.get("signals") or {}
                 net["cameras"].append({
                     "id": int(cam["id"]), "name": clean(cam["name"]),
-                    "key": f"{net['key']}/{slug(cam['name'])}", "kind": kind,
+                    "key": cam_keys[(field, int(cam["id"]))], "kind": kind,
                     "motion_detection": bool(cam.get("enabled")),
                     "battery": _field(cam.get("battery")),
                     "temperature_f": _number(signals.get("temp")),
@@ -94,13 +123,13 @@ def usb_report(body) -> dict | None:
 def picture_addresses(home: dict) -> dict[str, str]:
     """Camera key -> the address of the picture Blink holds for it. Addresses
     in any other shape are left out, never sent."""
-    names = {int(n["id"]): slug(n["name"]) for n in home.get("networks") or []}
+    _nets, cam_keys = _keys(home)
     found = {}
     for field, _kind in _KINDS:
         for cam in home.get(field) or []:
-            address, net = cam.get("thumbnail"), names.get(int(cam.get("network_id") or 0))
-            if net and isinstance(address, str) and _THUMBNAIL.fullmatch(address):
-                found[f"{net}/{slug(cam['name'])}"] = address
+            address, key = cam.get("thumbnail"), cam_keys.get((field, int(cam["id"])))
+            if key and isinstance(address, str) and _THUMBNAIL.fullmatch(address):
+                found[key] = address
     return found
 
 
@@ -116,6 +145,7 @@ class Station:
         budget: Budget | None = None,
         clock: Callable[[], float] = time.time,
         synthetic: bool = False,
+        rules=READ_RULES,
     ):
         self.home = paths.ensure(Path(home) if home else paths.home())
         self._record = record
@@ -125,6 +155,7 @@ class Station:
         self.budget = budget or Budget(self.home)
         self._clock = clock
         self._cache = self.home / "status.json"
+        self._rules = tuple(rules)
         self._synthetic = synthetic  # a demo: invented pictures, always allowed
         self.session: GuardedSession | None = None
         self._adapter = None
@@ -142,7 +173,7 @@ class Station:
             from .adapter import BlinkAdapter  # the only blinkpy importer
 
             self.session = GuardedSession(
-                READ_RULES, before_send=self.budget.acquire, mock_base=self._mock_base)
+                self._rules, before_send=self.budget.acquire, mock_base=self._mock_base)
             with paths.open_lock(self.home / "refresh.lock") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 try:
@@ -173,7 +204,8 @@ class Station:
     def _cached(self, max_age: float) -> dict | None:
         try:
             data = json.loads(self._cache.read_text())
-            if self._clock() - float(data["fetched_at"]) <= max_age:
+            # a timestamp from the future (the clock stepped back) is not fresh
+            if max_age > 0 and 0 <= self._clock() - float(data["fetched_at"]) <= max_age:
                 return data
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -228,6 +260,56 @@ class Station:
             paths.write_private(marker, "on\n")
         else:
             marker.unlink(missing_ok=True)
+
+    # -- controls: arming and disarming, off until the owner turns them on
+
+    def controls_on(self) -> bool:
+        return self._synthetic or (self.home / "controls.on").exists()
+
+    def set_controls(self, on: bool) -> None:
+        marker = self.home / "controls.on"
+        if on:
+            paths.write_private(marker, "on\n")
+        else:
+            marker.unlink(missing_ok=True)
+
+    @staticmethod
+    def _one_system(status: dict, key: str) -> dict:
+        found = [n for n in status["networks"] if n["key"] == key]
+        if len(found) != 1:  # none, or a key that stands for more than one: act on neither
+            raise UnknownSystem(f"No single system `{key}`.")
+        return found[0]
+
+    async def set_armed(self, key: str, armed: bool) -> dict:
+        """Arm or disarm one system. The caller has already confirmed it."""
+        if not self.controls_on():
+            raise ControlsOff()
+        net = self._one_system(await self.status(), key)
+        await (await self._blink()).set_armed(net["id"], armed)
+        self._cache.unlink(missing_ok=True)  # the next read asks Blink again
+        return {"system": key, "requested": "armed" if armed else "disarmed",
+                "was": "armed" if net["armed"] else "disarmed"}
+
+    async def erase_usb(self, key: str) -> dict:
+        """Delete every clip on one system's USB drive. The caller has already
+        confirmed it. The drive is not formatted."""
+        if not self.controls_on():
+            raise ControlsOff()
+        net = self._one_system(await self.status(max_age=0), key)
+        online = [m for m in net["sync_modules"] if m["online"]]
+        if not online:
+            raise SyncModuleOffline()
+        # only a module that reports a drive is asked to erase one
+        modules = [m for m in online
+                   if (m.get("usb") or {}).get("state") not in (None, "unknown", "unavailable")]
+        if not modules:
+            raise NoUsbDrive()
+        adapter = await self._blink()
+        for module in modules:
+            await adapter.usb_erase(net["id"], module["id"])
+        self._cache.unlink(missing_ok=True)
+        return {"system": key, "requested": "delete every clip on the USB drive",
+                "usb_before": [m.get("usb") for m in modules]}
 
     async def snapshot(self, key: str) -> dict:
         """Save the picture Blink already holds for a camera. Wakes nothing:

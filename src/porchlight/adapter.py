@@ -62,7 +62,8 @@ class BlinkAdapter:
             raise NotSignedIn()
         self._session = session
         self._on_record = on_record
-        self._auth = Auth(dict(record), no_prompt=True, session=session)
+        self._auth = Auth(dict(record), no_prompt=True, session=session,
+                          save_password=False, password_login=False)
         # porchlight decides when to refresh. blinkpy's own mid-request refresh
         # uses the older password-era route, so it is kept permanently asleep.
         self._expires_at = float(record.get("expiration_date") or 0)
@@ -162,6 +163,51 @@ class BlinkAdapter:
             return None
         return body if isinstance(body, dict) else None
 
+    async def _json(self, method: str, url: str):
+        """One request; returns (status, parsed body or None)."""
+        send = {"POST": self._session.post, "DELETE": self._session.delete}.get(
+            method, self._session.get)
+        try:
+            response = await send(url, headers={"Authorization": f"Bearer {self._auth.token}"},
+                                  timeout=ClientTimeout(total=30))
+            try:
+                if response.status == 401:
+                    raise NotSignedIn("Blink refused the saved sign-in.")
+                try:
+                    body = await response.json(content_type=None)
+                except ValueError:
+                    body = None
+                return response.status, body
+            finally:
+                response.release()
+        except PorchlightError:
+            raise
+        except (ClientError, asyncio.TimeoutError, TimeoutError, OSError) as error:
+            raise BlinkUnreachable() from error
+
+    async def set_armed(self, network_id: int, armed: bool) -> None:
+        """Ask Blink to arm or disarm one system."""
+        await self.ready()
+        word = "arm" if armed else "disarm"
+        status, _body = await self._json(
+            "POST", f"{self._blink.urls.base_url}/api/v1/accounts/{int(self._auth.account_id)}"
+                    f"/networks/{int(network_id)}/state/{word}")
+        if status == 429 or status >= 500:
+            raise BlinkUnreachable(f"Blink answered {status}.")
+        if status != 200:
+            raise BlinkChanged(f"Blink answered {status} to the {word} request.")
+
+    async def usb_erase(self, network_id: int, sync_id: int) -> None:
+        """Ask Blink to delete every clip on a Sync Module's USB drive. Cannot be undone."""
+        await self.ready()
+        status, _body = await self._json(
+            "DELETE", f"{self._blink.urls.base_url}/api/v1/accounts/{int(self._auth.account_id)}"
+                      f"/networks/{int(network_id)}/sync_modules/{int(sync_id)}/local_storage")
+        if status == 429 or status >= 500:
+            raise BlinkUnreachable(f"Blink answered {status}.")
+        if status not in (200, 202):
+            raise BlinkChanged(f"Blink answered {status} to the request to delete the USB clips.")
+
     async def thumbnail(self, path: str) -> bytes:
         """The picture Blink already holds for a camera. Wakes nothing."""
         await self.ready()
@@ -207,7 +253,7 @@ async def sign_in(session, email: str, password: str,
                   ask_pin: Callable[[], Awaitable[str]]) -> dict:
     """One interactive sign-in. Returns a record of tokens; the password is
     sent once to Blink's sign-in page and is not kept, returned or logged."""
-    auth = Auth({"username": email}, no_prompt=True, session=session)
+    auth = Auth({"username": email}, no_prompt=True, session=session, save_password=False)
     auth.expiration_date = _NEVER
     hardware_id = str(uuid.uuid4()).upper()
     verifier, challenge = generate_pkce_pair()

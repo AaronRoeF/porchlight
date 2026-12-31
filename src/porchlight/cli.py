@@ -107,9 +107,13 @@ def logout(store, home) -> bool:
     import shutil
 
     removed = store.delete()
-    for leftover in ("status.json",):
+    for leftover in ("status.json", "pictures.on", "controls.on"):
         (home / leftover).unlink(missing_ok=True)
-    shutil.rmtree(home / "pictures", ignore_errors=True)
+    pictures = home / "pictures"
+    if pictures.is_symlink():
+        pictures.unlink()  # the link goes; what it points at was never porchlight's
+    elif pictures.exists():
+        shutil.rmtree(pictures)  # a failure here is reported, not hidden
     return removed
 
 
@@ -186,20 +190,66 @@ async def _run(args) -> int:
         await serve(lambda: Station(home, record=store.load(), save_record=store.save,
                                     load_record=store.load))
         return 0
-    if args.command == "pictures":
+    if args.command in ("pictures", "controls"):
         station = Station(home)
+        name = args.command
         if args.switch:
             if not (sys.stdin.isatty() and sys.stderr.isatty()):
                 raise NeedsAPerson(
-                    "Turning pictures on or off has to be done by a person at a terminal.",
-                    fix="Open a terminal and run `porchlight pictures on` yourself.")
-            station.set_pictures(args.switch == "on")
-        on = station.pictures_on()
+                    f"Turning {name} on or off has to be done by a person at a terminal.",
+                    fix=f"Open a terminal and run `porchlight {name} on` yourself.")
+            (station.set_pictures if name == "pictures" else station.set_controls)(
+                args.switch == "on")
+        on = station.pictures_on() if name == "pictures" else station.controls_on()
         if args.json:
-            print(json.dumps({"pictures": "on" if on else "off"}))
-        else:
+            print(json.dumps({name: "on" if on else "off"}))
+        elif name == "pictures":
             print("Pictures are on: `porchlight snapshot` saves camera pictures on this machine."
                   if on else "Pictures are off. `porchlight pictures on` turns them on.")
+        else:
+            print("Controls are on: `porchlight arm`, `porchlight disarm` and `porchlight erase-usb` "
+                  "work on this machine, for you and for any program that can run commands as you."
+                  if on else "Controls are off. `porchlight controls on` turns them on.")
+        return 0
+    if args.command in ("arm", "disarm", "erase-usb"):
+        from .errors import NeedsConfirmation
+        from .wire import ARM_RULES, READ_RULES, USB_ERASE_RULES
+
+        doing = ("delete every clip on its USB drive (this cannot be undone)"
+                 if args.command == "erase-usb" else f"{args.command} it")
+        confirm = args.confirm
+        at_terminal = sys.stdin.isatty() and sys.stderr.isatty()
+        if args.command == "erase-usb":
+            # cannot be undone, so --confirm is not enough: a person types the name
+            if not at_terminal:
+                raise NeedsAPerson(
+                    "Erasing a USB drive has to be done by a person at a terminal.",
+                    fix=f"Open a terminal and run `porchlight erase-usb {args.system}` yourself.")
+            confirm = None
+        if confirm is None and at_terminal:
+            confirm = input(f"Type the system's name ({args.system}) to {doing}: ").strip()
+        if confirm != args.system:
+            raise NeedsConfirmation()
+        if args.command == "erase-usb":
+            async with Station(home, record=store.load(), save_record=store.save,
+                               load_record=store.load,
+                               rules=READ_RULES + USB_ERASE_RULES) as station:
+                result = await station.erase_usb(args.system)
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"Asked Blink to delete every clip on {result['system']}'s USB drive. "
+                      "The Sync Module does it in its own time; "
+                      "`porchlight status --fresh` shows how full the drive is.")
+            return 0
+        async with Station(home, record=store.load(), save_record=store.save,
+                           load_record=store.load, rules=READ_RULES + ARM_RULES) as station:
+            result = await station.set_armed(args.system, args.command == "arm")
+        if args.json:
+            print(json.dumps(result, indent=2))
+        else:
+            print(f"Asked Blink to set {result['system']} to {result['requested']} "
+                  f"(it was {result['was']}). `porchlight status --fresh` shows the result.")
         return 0
     if args.command == "snapshot":
         async with Station(home, record=store.load(), save_record=store.save,
@@ -232,6 +282,10 @@ def main(argv: list[str] | None = None) -> int:
                        ("logout", "remove the sign-in and saved pictures from this machine"),
                        ("pictures", "show, or turn on or off, saving camera pictures"),
                        ("snapshot", "save the latest picture Blink holds for a camera"),
+                       ("controls", "show, or turn on or off, arming, disarming and erasing a USB drive"),
+                       ("arm", "arm a system (controls must be on)"),
+                       ("disarm", "disarm a system (controls must be on)"),
+                       ("erase-usb", "delete every clip on a system's USB drive (controls must be on)"),
                        ("mcp", "serve your agent over MCP (stdio); read-only")):
         cmd = sub.add_parser(name, help=text)
         cmd.add_argument("--json", action="store_true", help="machine-readable output")
@@ -239,8 +293,13 @@ def main(argv: list[str] | None = None) -> int:
             cmd.add_argument("--demo", action="store_true", help="serve invented cameras; no account")
             cmd.add_argument("--print-config", action="store_true",
                              help="print a config block for MCP clients and exit")
-        if name == "pictures":
+        if name in ("pictures", "controls"):
             cmd.add_argument("switch", nargs="?", choices=("on", "off"))
+        if name in ("arm", "disarm", "erase-usb"):
+            cmd.add_argument("system", help="a system's key, e.g. maple-house")
+            cmd.add_argument("--confirm", metavar="SYSTEM",
+                             help="the same key again; without it you are asked at the terminal"
+                                  " (erase-usb always asks)")
         if name == "snapshot":
             cmd.add_argument("camera", help="as listed by `porchlight cameras`, e.g. house/front-door")
         if name in ("cameras", "status"):
