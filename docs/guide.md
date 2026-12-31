@@ -28,13 +28,14 @@ To try it without installing or signing in:
 | `porchlight status` | Armed state, Sync Modules with their USB drive, and cameras for each system | same |
 | `porchlight pictures` | Says whether saving pictures is on. `on` and `off` change it | none |
 | `porchlight snapshot <camera>` | Saves the latest picture Blink holds for a camera | one, or none if that picture is already saved |
+| `porchlight clips` | Lists recent clips: when, which camera, how long, what Blink saw | one |
 | `porchlight controls` | Says whether arming, disarming and erasing a USB drive is on. `on` and `off` change it | none |
 | `porchlight arm <system>` / `disarm <system>` | Arms or disarms one system | one or two |
 | `porchlight erase-usb <system>` | Deletes every clip on that system's USB drive | two or three |
 | `porchlight logout` | Removes the sign-in, cached status and saved pictures | none |
 | `porchlight mcp` | Serves your agent over MCP (stdio) | as the tools are called |
 
-`cameras`, `status`, `pictures`, `snapshot` and `demo` take `--json`.
+`cameras`, `status`, `pictures`, `snapshot`, `clips` and `demo` take `--json`.
 `cameras` and `status` take `--fresh` to skip the 60-second cache.
 
 ### Sign in
@@ -95,6 +96,28 @@ always gives its age. Asking for the same picture twice costs no call.
 
 Pictures are saved under porchlight's folder in `pictures/<system>/`, in
 files only you can read. `porchlight logout` deletes them.
+
+### Clips
+
+    porchlight clips
+    porchlight clips --since 720 --person
+
+    WHEN          CAMERA                  LENGTH  BLINK SAW
+    Sat 17:58:00  maple-house/front-door  20s     person
+    Sat 17:31:00  maple-house/back-yard   8s      -
+    Sat 17:05:00  maple-house/front-door  12s     person
+    (3 clips in the last 60 minutes; 117 calls left this hour)
+
+Lists the clips Blink made in the last 60 minutes, newest first. `--since`
+takes minutes, up to 10080 (a week). `--person` keeps only the clips Blink
+marked as showing a person; that mark is Blink's, and not every camera
+makes one. At most the 200 newest clips are listed. Times are in your
+machine's time zone.
+
+It reads the list and nothing else: no clip is fetched, saved or deleted,
+and the answer holds no address of a clip. The MCP server has no clip
+tool, so the list does not go to an AI model unless your agent runs the
+command itself.
 
 ### Arm and disarm
 
@@ -199,7 +222,8 @@ from the MCP tools, the same facts come back as `error`, `message` and
   stored picture. The list is in
   [`src/porchlight/wire.py`](../src/porchlight/wire.py). Anything else is
   refused before a connection opens, so it cannot delete or change a
-  setting. `arm`, `disarm` and `erase-usb` each hold a request of their own.
+  setting. `clips`, `arm`, `disarm` and `erase-usb` each hold a request of
+  their own.
 - **No background work.** Nothing runs unless you or your agent run it.
 - **A call limit.** At least two seconds between calls and at most 120 an
   hour, across every porchlight process on the machine.
@@ -210,7 +234,7 @@ problem, see [SECURITY.md](../SECURITY.md).
 
 ## Not built yet
 
-Asking a camera to take a new picture, listing and copying clips, a health
+Asking a camera to take a new picture, copying clips to your machine, a health
 check command, and pictures over MCP.
 
 `arm`, `disarm` and `erase-usb` are new in this version and have only been

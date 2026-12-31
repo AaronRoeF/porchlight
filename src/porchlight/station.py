@@ -11,6 +11,7 @@ import fcntl
 import json
 import re
 import unicodedata
+import math
 import time
 from pathlib import Path
 from typing import Callable
@@ -22,6 +23,8 @@ from .errors import (BlinkChanged, ControlsOff, NoPicture, NotSignedIn, Pictures
 from .wire import READ_RULES, THUMBNAIL_PATH, GuardedSession
 
 STATUS_MAX_AGE_SECONDS = 60
+MAX_CLIP_MINUTES = 7 * 24 * 60  # how far back `clips` will ask
+MAX_CLIPS = 200  # the newest this many are listed
 _KINDS = (("cameras", "camera"), ("owls", "mini"), ("doorbells", "doorbell"))
 # the only picture address porchlight will ask for; the number after ts= is when it was taken
 _THUMBNAIL = re.compile(THUMBNAIL_PATH + r"\?ts=([0-9]{1,12})&ext=[a-z0-9]{0,5}", re.ASCII)
@@ -63,7 +66,9 @@ def _field(value):
 
 
 def _number(value):
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return value
 
 
 def clean(text, limit: int = 80) -> str:
@@ -310,6 +315,40 @@ class Station:
         self._cache.unlink(missing_ok=True)
         return {"system": key, "requested": "delete every clip on the USB drive",
                 "usb_before": [m.get("usb") for m in modules]}
+
+    async def clips(self, minutes: int = 60) -> dict:
+        """Clips Blink made in the last `minutes`: when, which camera, how
+        long, and what Blink says it saw. One call. No clip is fetched."""
+        if not self._record:
+            raise NotSignedIn()
+        minutes = max(1, min(int(minutes), MAX_CLIP_MINUTES))
+        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self._clock() - minutes * 60))
+        body = await (await self._blink()).clip_list(since)
+        clips = []
+        try:
+            for entry in body["media"][:MAX_CLIPS]:
+                if not isinstance(entry, dict) or not isinstance(entry["created_at"], str):
+                    raise TypeError("a clip entry is not in the shape porchlight reads")
+                if entry.get("deleted"):
+                    continue
+                seen = entry.get("cv_detection")
+                clips.append({
+                    "id": int(entry["id"]),
+                    "at": clean(entry["created_at"], 40),
+                    "camera": (f"{slug(clean(entry.get('network_name', '')))}"
+                               f"/{slug(clean(entry.get('device_name', '')))}"),
+                    "camera_name": clean(entry.get("device_name", "")),
+                    "system_name": clean(entry.get("network_name", "")),
+                    "seconds": _number(entry.get("clip_length")),
+                    "trigger": clean(entry.get("source") or "unknown", 30),
+                    "detected": sorted(clean(item, 30) for item in seen[:8] if isinstance(item, str))
+                                if isinstance(seen, list) else [],
+                })
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as error:
+            raise BlinkChanged("Blink's clip list is missing fields porchlight reads.") from error
+        return {"since": since, "minutes": minutes, "clips": clips,
+                "more": bool(body.get("pagination_key")) or len(body["media"]) > MAX_CLIPS,
+                "budget_left_this_hour": self.budget.remaining()}
 
     async def snapshot(self, key: str) -> dict:
         """Save the picture Blink already holds for a camera. Wakes nothing:

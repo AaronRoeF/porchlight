@@ -38,6 +38,8 @@ class Rule:
     form: tuple[tuple[str, str], ...] = ()  # form fields the body must carry
     query: bool = False  # may carry any query string
     query_keys: tuple[str, ...] = ()  # or only these keys, with plain values
+    query_value: str = r"[A-Za-z0-9]*"  # what a value under query_keys may look like
+    query_exact: bool = False  # every key in query_keys must be there, once
 
     def matches(self, method: str, url: URL, data) -> bool:
         if method.upper() != self.method:
@@ -51,11 +53,13 @@ class Rule:
         # judge the path exactly as it will be sent: no percent-escapes, ASCII only
         if "%" in url.raw_path or not re.fullmatch(self.path, url.raw_path, re.ASCII):
             return False
+        if self.query_exact and sorted(key for key, _value in url.query.items()) != sorted(self.query_keys):
+            return False
         if url.raw_query_string and not self.query:
             if not self.query_keys or "%" in url.raw_query_string:
                 return False
             for key, value in url.query.items():
-                if key not in self.query_keys or not re.fullmatch(r"[A-Za-z0-9]*", value, re.ASCII):
+                if key not in self.query_keys or not re.fullmatch(self.query_value, value, re.ASCII):
                     return False
         if self.form:
             if not isinstance(data, str):
@@ -80,6 +84,15 @@ READ_RULES: tuple[Rule, ...] = (
     Rule("storage_status", "GET", "rest",
          r"/api/v1/accounts/[0-9]+/networks/[0-9]+/sync_modules/[0-9]+/local_storage/status"),
     Rule("thumbnail", "GET", "rest", THUMBNAIL_PATH, query_keys=("ts", "ext")),
+)
+
+# The list of recent clips: when, which camera, how long, and what Blink says it
+# saw. Blink serves this list to a POST, but it only reads. Held only by
+# `porchlight clips`; the clips themselves are on no list.
+CLIP_RULES: tuple[Rule, ...] = (
+    Rule("clip_list", "POST", "rest", r"/api/v4/accounts/[0-9]+/media",
+         query_keys=("start_time",), query_exact=True,
+         query_value=r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"),
 )
 
 # Arming and disarming a system. Held only by `porchlight arm` and `porchlight

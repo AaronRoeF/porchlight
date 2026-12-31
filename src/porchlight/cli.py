@@ -58,6 +58,30 @@ def print_status(result: dict) -> None:
           f"{result['budget_left_this_hour']} calls left this hour)")
 
 
+def print_clips(result: dict) -> None:
+    import datetime
+
+    clips = result["clips"]
+    rows = []
+    for clip in clips:
+        try:
+            when = datetime.datetime.fromisoformat(clip["at"]).astimezone().strftime("%a %H:%M:%S")
+        except (ValueError, OverflowError, OSError):
+            when = clip["at"]
+        seconds = f"{clip['seconds']}s" if clip.get("seconds") is not None else "-"
+        rows.append((when, clip["camera"], seconds, ", ".join(clip["detected"]) or "-"))
+    if rows:
+        width = max(len(row[1]) for row in rows + [("", "CAMERA", "", "")])
+        print(f"{'WHEN':<12}  {'CAMERA':<{width}}  {'LENGTH':<6}  BLINK SAW")
+        for when, camera, seconds, saw in rows:
+            print(f"{when:<12}  {camera:<{width}}  {seconds:<6}  {saw}")
+    hours = result["minutes"] / 60
+    span = f"{result['minutes']} minutes" if result["minutes"] < 120 else f"{round(hours, 1):g} hours"
+    print(f"({len(clips)} clip{'' if len(clips) == 1 else 's'} in the last {span}"
+          + ("; there are more, only the newest are shown" if result.get("more") else "")
+          + f"; {result['budget_left_this_hour']} calls left this hour)")
+
+
 class NeedsAPerson(PorchlightError):
     """Sign-in has to be typed by a person at a terminal."""
 
@@ -251,6 +275,16 @@ async def _run(args) -> int:
             print(f"Asked Blink to set {result['system']} to {result['requested']} "
                   f"(it was {result['was']}). `porchlight status --fresh` shows the result.")
         return 0
+    if args.command == "clips":
+        from .wire import CLIP_RULES, READ_RULES
+
+        async with Station(home, record=store.load(), save_record=store.save,
+                           load_record=store.load, rules=READ_RULES + CLIP_RULES) as station:
+            result = await station.clips(args.since)
+        if args.person:
+            result["clips"] = [clip for clip in result["clips"] if "person" in clip["detected"]]
+        print(json.dumps(result, indent=2)) if args.json else print_clips(result)
+        return 0
     if args.command == "snapshot":
         async with Station(home, record=store.load(), save_record=store.save,
                            load_record=store.load) as station:
@@ -282,6 +316,7 @@ def main(argv: list[str] | None = None) -> int:
                        ("logout", "remove the sign-in and saved pictures from this machine"),
                        ("pictures", "show, or turn on or off, saving camera pictures"),
                        ("snapshot", "save the latest picture Blink holds for a camera"),
+                       ("clips", "list recent clips: when, which camera, and what Blink saw"),
                        ("controls", "show, or turn on or off, arming, disarming and erasing a USB drive"),
                        ("arm", "arm a system (controls must be on)"),
                        ("disarm", "disarm a system (controls must be on)"),
@@ -300,6 +335,11 @@ def main(argv: list[str] | None = None) -> int:
             cmd.add_argument("--confirm", metavar="SYSTEM",
                              help="the same key again; without it you are asked at the terminal"
                                   " (erase-usb always asks)")
+        if name == "clips":
+            cmd.add_argument("--since", type=int, default=60, metavar="MINUTES",
+                             help="how far back to look (default 60, at most 10080)")
+            cmd.add_argument("--person", action="store_true",
+                             help="only clips Blink marked as showing a person")
         if name == "snapshot":
             cmd.add_argument("camera", help="as listed by `porchlight cameras`, e.g. house/front-door")
         if name in ("cameras", "status"):

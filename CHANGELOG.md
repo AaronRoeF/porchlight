@@ -11,3 +11,6 @@
 ## [2026-12-31] — v0.0.4 — Arm, disarm and erase a USB drive's clips behind an owner switch; blinkpy 0.27.0; fixes from a security and privacy review
 - Source commit: 0b3f49e
 
+## [2026-12-31] — v0.0.5 — clips: list recent clips and what Blink saw in them
+- Source commit: efdc4f0
+

@@ -197,6 +197,19 @@ class BlinkAdapter:
         if status != 200:
             raise BlinkChanged(f"Blink answered {status} to the {word} request.")
 
+    async def clip_list(self, start_time: str) -> dict:
+        """One page of Blink's list of clips made since `start_time` (UTC,
+        `YYYY-MM-DDTHH:MM:SSZ`), newest first. A read: nothing is fetched or changed."""
+        await self.ready()
+        status, body = await self._json(
+            "POST", f"{self._blink.urls.base_url}/api/v4/accounts/{int(self._auth.account_id)}"
+                    f"/media?start_time={start_time}")
+        if status == 429 or status >= 500:
+            raise BlinkUnreachable(f"Blink answered {status}.")
+        if status != 200 or not isinstance(body, dict) or not isinstance(body.get("media"), list):
+            raise BlinkChanged("Blink's clip list did not come back in the shape porchlight reads.")
+        return body
+
     async def usb_erase(self, network_id: int, sync_id: int) -> None:
         """Ask Blink to delete every clip on a Sync Module's USB drive. Cannot be undone."""
         await self.ready()

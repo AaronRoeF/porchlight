@@ -94,6 +94,23 @@ HOMESCREEN = {
 }
 
 
+def _clip(number, at, camera_id, camera, network_id, network, seconds, source, seen):
+    return {"id": number, "created_at": at, "updated_at": at, "deleted": False,
+            "device": "catalina", "device_id": camera_id, "device_name": camera,
+            "network_id": network_id, "network_name": network, "type": "video",
+            "source": source, "clip_length": seconds, "cv_detection": seen,
+            "media": f"/api/v4/accounts/{ACCOUNT_ID}/media/EVM-{number}/video/contents",
+            "thumbnail": f"/api/v4/accounts/{ACCOUNT_ID}/media/EVM-{number}/thumbnail/contents"}
+
+
+# invented clips, around the invented cameras' last update on 2026-01-10
+CLIPS = [
+    _clip(3001, "2026-01-10T17:05:00+00:00", 9001, "Front Door", 5001, "Maple House", 12, "pir", ["person"]),
+    _clip(3002, "2026-01-10T17:31:00+00:00", 9002, "Back Yard", 5001, "Maple House", 8, "pir", []),
+    _clip(3003, "2026-01-10T17:58:00+00:00", 9001, "Front Door", 5001, "Maple House", 20, "pir", ["person"]),
+]
+
+
 class MockBlink:
     """`async with MockBlink() as mock:` then point a session at mock.base_url."""
 
@@ -107,6 +124,7 @@ class MockBlink:
             7002: {"local_storage_enabled": True, "usb_state": "active",
                    "usb_storage_used": 37, "usb_storage_full": False},
         }
+        self.clips = copy.deepcopy(CLIPS)
         self.refresh_token = DEMO_RECORD["refresh_token"]
         self.access_token: str | None = None
         self.issued = 0
@@ -203,6 +221,12 @@ class MockBlink:
                     net["armed"] = path.endswith("/arm")
                     return web.json_response({"id": 1, "network_id": wanted, "state": "new"})
             return web.json_response({"message": "no such network"}, status=404)
+        if request.method == "POST" and path == f"/api/v4/accounts/{ACCOUNT_ID}/media":
+            since = request.query.get("start_time", "")
+            # timestamps in one format compare as text
+            found = [clip for clip in self.clips if clip["created_at"][:19] >= since[:19]]
+            found.sort(key=lambda clip: clip["created_at"], reverse=True)
+            return web.json_response({"media": found, "page_size": 200, "pagination_key": None})
         if request.method == "DELETE" and path.endswith("/local_storage"):
             module = int(path.split("/")[-2])
             if module not in self.usb:

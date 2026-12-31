@@ -43,6 +43,7 @@ Blink.
     porchlight status
     porchlight pictures on                  # off until you turn it on
     porchlight snapshot house/front-door    # a name from `porchlight cameras`
+    porchlight clips --person               # recent clips Blink marked as showing a person
     porchlight logout
 
 To arm or disarm a system:
@@ -56,6 +57,10 @@ where it put it and when it was taken. It does not wake the camera, so the
 picture can be hours or days old. Pictures are saved in porchlight's own
 folder, readable only by you, and `logout` deletes them. Your agent cannot
 turn pictures on, and the MCP server does not serve pictures yet.
+
+`clips` lists what Blink recorded lately: when, which camera, how long, and
+what Blink says it saw (for example `person`). It reads the list only. It
+does not fetch, save or delete a clip, and the MCP server has no clip tool.
 
 ## Give it to your agent
 
@@ -78,7 +83,8 @@ Every answer says how old it is.
   against a short list in [`src/porchlight/wire.py`](src/porchlight/wire.py)
   before a connection opens. Signed in, the list has five entries: refresh
   the token, look up the account's region, read the home screen, read a
-  Sync Module's USB drive report, fetch a camera's stored picture. `arm`
+  Sync Module's USB drive report, fetch a camera's stored picture. `clips`
+  adds one that reads the clip list, `arm`
   and `disarm` add the two arm and disarm requests, `erase-usb` adds one
   delete request, and nothing else holds them. `login`
   uses a second list of its own, the sign-in pages, which cannot read
