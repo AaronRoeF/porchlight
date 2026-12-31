@@ -18,13 +18,15 @@ from typing import Callable
 
 from . import paths
 from .budget import Budget
-from .errors import (BlinkChanged, ControlsOff, NoPicture, NotSignedIn, PicturesOff,
+from .errors import (BlinkChanged, ControlsOff, NoPicture, NotSignedIn, PicturesOff, VideosOff, CannotSave,
                      NoUsbDrive, SyncModuleOffline, UnknownCamera, UnknownClip, UnknownSystem)
 from .wire import READ_RULES, THUMBNAIL_PATH, GuardedSession
 
 STATUS_MAX_AGE_SECONDS = 60
 MAX_CLIP_MINUTES = 7 * 24 * 60  # how far back `clips` will ask
 MAX_CLIPS = 200  # the newest this many are listed
+MAX_KEEP = 25  # clips `keep` will fetch in one run
+_CLIP_TIME = re.compile(r"(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})", re.ASCII)
 _KINDS = (("cameras", "camera"), ("owls", "mini"), ("doorbells", "doorbell"))
 # the only picture address porchlight will ask for; the number after ts= is when it was taken
 _THUMBNAIL = re.compile(THUMBNAIL_PATH + r"\?ts=([0-9]{1,12})&ext=[a-z0-9]{0,5}", re.ASCII)
@@ -266,6 +268,18 @@ class Station:
         else:
             marker.unlink(missing_ok=True)
 
+    # -- videos: off until the owner turns them on at a terminal
+
+    def videos_on(self) -> bool:
+        return self._synthetic or (self.home / "videos.on").exists()
+
+    def set_videos(self, on: bool) -> None:
+        marker = self.home / "videos.on"
+        if on:
+            paths.write_private(marker, "on\n")
+        else:
+            marker.unlink(missing_ok=True)
+
     # -- controls: arming and disarming, off until the owner turns them on
 
     def controls_on(self) -> bool:
@@ -391,6 +405,144 @@ class Station:
                 "at": clean(entry.get("created_at") or "", 40),
                 "camera": (f"{slug(clean(entry.get('network_name', '')))}"
                            f"/{slug(clean(entry.get('device_name', '')))}")}
+
+    def _videos_folder(self, day: str | None = None) -> Path:
+        """The folder kept clips go in, made if missing. Never a link, and
+        any trouble with it is said plainly."""
+        top = self.home / "videos"
+        try:
+            for folder in ((top,) if day is None else (top, top / day)):
+                if folder.is_symlink():
+                    raise CannotSave(f"{folder} is a link. porchlight will not save a video "
+                                     "through it; remove the link and try again.")
+                paths.ensure(folder)
+        except OSError as error:
+            raise CannotSave(f"Could not use {top}: {error.strerror or error}.") from error
+        return top if day is None else top / day
+
+    def _video_target(self, entry: dict) -> Path:
+        """Where one clip's video is kept: videos/<day>/<time>_<camera>_<id>.mp4,
+        day and time as Blink gives them (UTC)."""
+        when = _CLIP_TIME.match(str(entry.get("created_at") or ""))
+        day = when.group(1) if when else "undated"
+        clock = "".join(when.groups()[1:]) if when else "000000"
+        camera = slug(clean(entry.get("device_name", "")))[:40]
+        return self._videos_folder(day) / f"{clock}_{camera}_{int(entry['id'])}.mp4"
+
+    def _kept(self) -> dict[int, Path]:
+        """The clips already on this machine: id -> file. Only real, non-empty
+        files in real day folders count."""
+        found: dict[int, Path] = {}
+        top = self.home / "videos"
+        if not top.is_dir() or top.is_symlink():
+            return found
+        for name in sorted(top.glob("*/*.mp4")):
+            tail = name.stem.rsplit("_", 1)[-1]
+            try:
+                real = (tail.isascii() and tail.isdigit() and not name.parent.is_symlink()
+                        and not name.is_symlink() and name.is_file() and name.stat().st_size > 0)
+            except OSError:
+                real = False
+            if real:
+                found.setdefault(int(tail), name)
+        return found
+
+    async def _keep_one(self, adapter, entry: dict) -> dict:
+        path = adapter.clip_video_path(entry.get("media"))
+        if path is None:
+            raise NoPicture("Blink gave no video address porchlight will ask for.")
+        target = self._video_target(entry)
+        try:
+            video = await adapter.video(path)
+        except NoPicture as error:
+            raise UnknownClip("Blink no longer holds that clip's video.") from error
+        try:
+            paths.write_private(target, video)
+        except OSError as error:
+            raise CannotSave(f"Could not save {target}: {error.strerror or error}.") from error
+        return self._kept_answer(entry, target, len(video))
+
+    @staticmethod
+    def _kept_answer(entry: dict, target: Path, size: int) -> dict:
+        return {"clip": int(entry["id"]), "path": str(target), "bytes": size,
+                "at": clean(entry.get("created_at") or "", 40),
+                "camera": (f"{slug(clean(entry.get('network_name', '')))}"
+                           f"/{slug(clean(entry.get('device_name', '')))}")}
+
+    @staticmethod
+    def _real_clips(body: dict) -> list[dict]:
+        """Blink's list, one entry for each id, without the deleted ones."""
+        found: dict[int, dict] = {}
+        for item in body["media"][:MAX_CLIPS]:
+            if (isinstance(item, dict) and type(item.get("id")) is int
+                    and 0 < item["id"] < 10 ** 18 and not item.get("deleted")):
+                found.setdefault(item["id"], item)
+        return list(found.values())
+
+    async def clip_video(self, clip_id: int, minutes: int = 24 * 60) -> dict:
+        """Save one clip's video on this machine. Two calls: the clip list,
+        then the video; one if the clip is already here."""
+        if not self.videos_on():
+            raise VideosOff()
+        if not self._record:
+            raise NotSignedIn()
+        minutes = max(1, min(int(minutes), MAX_CLIP_MINUTES))
+        wanted = None if isinstance(clip_id, bool) or not isinstance(clip_id, int) else clip_id
+        if wanted is None or not 0 < wanted < 10 ** 18:
+            raise UnknownClip(f"No clip {str(clip_id)[:40]} in the last {minutes} minutes.")
+        self._videos_folder()
+        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self._clock() - minutes * 60))
+        adapter = await self._blink()
+        body = await adapter.clip_list(since)
+        entry = next((item for item in self._real_clips(body) if item["id"] == wanted), None)
+        if entry is None:
+            raise UnknownClip(f"No clip {clip_id} in the last {minutes} minutes.")
+        here = self._kept().get(wanted)
+        if here is not None:
+            return {**self._kept_answer(entry, here, here.stat().st_size), "already_here": True}
+        return await self._keep_one(adapter, entry)
+
+    async def keep(self, minutes: int = 24 * 60, person_only: bool = False,
+                   limit: int = MAX_KEEP) -> dict:
+        """Save every clip from the last while that is not on this machine
+        yet, oldest first, at most `limit` in one run. One call for the list
+        and one for each video asked for. A clip whose video cannot be had
+        does not stop the rest, and does not use up the run."""
+        if not self.videos_on():
+            raise VideosOff()
+        if not self._record:
+            raise NotSignedIn()
+        minutes = max(1, min(int(minutes), MAX_CLIP_MINUTES))
+        try:
+            limit = max(1, min(int(limit), MAX_KEEP))
+        except (TypeError, ValueError, OverflowError):
+            limit = MAX_KEEP
+        self._videos_folder()  # a folder porchlight cannot use stops the run before any request
+        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self._clock() - minutes * 60))
+        adapter = await self._blink()
+        body = await adapter.clip_list(since)
+        have = self._kept()
+        wanted = [item for item in self._real_clips(body)
+                  if not person_only or (isinstance(item.get("cv_detection"), list)
+                                         and "person" in item["cv_detection"])]
+        todo = sorted((item for item in wanted if item["id"] not in have),
+                      key=lambda item: str(item.get("created_at") or ""))
+        saved, failed, tried = [], 0, 0
+        for entry in todo:
+            if len(saved) >= limit or tried >= limit + MAX_KEEP:
+                break
+            tried += 1
+            try:
+                saved.append(await self._keep_one(adapter, entry))
+            except (NoPicture, UnknownClip, BlinkChanged):
+                failed += 1  # no usable video for this one; the rest still matter
+        return {"since": since, "minutes": minutes, "saved": saved,
+                "already_here": len(wanted) - len(todo), "no_video": failed,
+                "left": len(todo) - tried,
+                # Blink lists one page; older clips of the time asked for may be beyond it
+                "more": bool(body.get("pagination_key")) or len(body["media"]) > MAX_CLIPS,
+                "folder": str(self.home / "videos"),
+                "budget_left_this_hour": self.budget.remaining()}
 
     async def snapshot(self, key: str) -> dict:
         """Save the picture Blink already holds for a camera. Wakes nothing:

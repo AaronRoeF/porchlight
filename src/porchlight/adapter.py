@@ -27,7 +27,7 @@ from blinkpy.helpers.util import BlinkURLHandler
 from yarl import URL
 
 from .errors import BlinkChanged, BlinkUnreachable, NoPicture, NotSignedIn, PorchlightError
-from .wire import CLIP_PICTURE_PATH
+from .wire import CLIP_PICTURE_PATH, CLIP_VIDEO_PATH
 
 # blinkpy logs request addresses and, on a failed sign-in, part of Blink's
 # answer. None of it is porchlight's to print or keep.
@@ -44,6 +44,7 @@ RECORD_KEYS = (
 REFRESH_MARGIN_SECONDS = 120
 _NEVER = 2**40  # far-future timestamp shown to blinkpy only
 MAX_PICTURE_BYTES = 8 * 1024 * 1024
+MAX_VIDEO_BYTES = 64 * 1024 * 1024
 
 
 def clean_record(record: dict) -> dict:
@@ -228,6 +229,13 @@ class BlinkAdapter:
         """The path of a clip's picture, if the address Blink gave is one
         porchlight will ask for: this account, Blink's own server, that exact
         shape. Anything else is None, and is never sent."""
+        return self._clip_path(address, CLIP_PICTURE_PATH)
+
+    def clip_video_path(self, address) -> str | None:
+        """The same test, for a clip's video."""
+        return self._clip_path(address, CLIP_VIDEO_PATH)
+
+    def _clip_path(self, address, shape: str) -> str | None:
         if not isinstance(address, str) or len(address) > 400:
             return None
         try:
@@ -241,7 +249,7 @@ class BlinkAdapter:
         if url.query_string or url.fragment or "%" in url.raw_path:
             return None
         path = url.raw_path
-        if not re.fullmatch(CLIP_PICTURE_PATH, path, re.ASCII):
+        if not re.fullmatch(shape, path, re.ASCII):
             return None
         if f"/accounts/{int(self._auth.account_id)}/" not in path:
             return None
@@ -249,12 +257,25 @@ class BlinkAdapter:
 
     async def thumbnail(self, path: str) -> bytes:
         """The picture Blink already holds for a camera. Wakes nothing."""
+        body = await self._download(path, MAX_PICTURE_BYTES, "picture")
+        if not body.startswith(b"\xff\xd8\xff"):
+            raise BlinkChanged("Blink's answer to the picture request was not a JPEG.")
+        return body
+
+    async def video(self, path: str) -> bytes:
+        """One clip's video, as Blink holds it."""
+        body = await self._download(path, MAX_VIDEO_BYTES, "video", seconds=300)
+        if body[4:8] != b"ftyp":
+            raise BlinkChanged("Blink's answer to the video request was not an MP4.")
+        return body
+
+    async def _download(self, path: str, most: int, what: str, seconds: int = 30) -> bytes:
         await self.ready()
         try:
             response = await self._session.get(
                 f"{self._blink.urls.base_url}{path}",
                 headers={"Authorization": f"Bearer {self._auth.token}"},
-                timeout=ClientTimeout(total=30))
+                timeout=ClientTimeout(total=seconds, sock_read=30))
             try:
                 status = response.status
                 if status == 401:
@@ -264,20 +285,18 @@ class BlinkAdapter:
                 if status == 429 or status >= 500:
                     raise BlinkUnreachable(f"Blink answered {status}.")
                 if status != 200:
-                    raise BlinkChanged(f"Blink answered {status} to the picture request.")
+                    raise BlinkChanged(f"Blink answered {status} to the {what} request.")
                 body = bytearray()
                 async for chunk in response.content.iter_chunked(65536):
                     body += chunk
-                    if len(body) > MAX_PICTURE_BYTES:
-                        raise BlinkChanged("Blink's picture is larger than porchlight accepts.")
+                    if len(body) > most:
+                        raise BlinkChanged(f"Blink's {what} is larger than porchlight accepts.")
             finally:
                 response.release()
         except PorchlightError:
             raise
         except (ClientError, asyncio.TimeoutError, TimeoutError, OSError) as error:
             raise BlinkUnreachable() from error
-        if not body.startswith(b"\xff\xd8\xff"):
-            raise BlinkChanged("Blink's answer to the picture request was not a JPEG.")
         return bytes(body)
 
 

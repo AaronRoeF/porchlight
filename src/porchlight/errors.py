@@ -46,6 +46,20 @@ class PicturesOff(PorchlightError):
     fix = "The owner runs `porchlight pictures on` in a terminal."
 
 
+class VideosOff(PorchlightError):
+    """Videos are off on this machine. The owner can turn them on by running `porchlight videos on` in a terminal. I cannot change this."""
+
+    code = "videos_off"
+    fix = "The owner runs `porchlight videos on` in a terminal."
+
+
+class CannotSave(PorchlightError):
+    """porchlight could not save into its own folder."""
+
+    code = "cannot_save"
+    fix = "Look at the folder named in the message; remove a link or a stray file there."
+
+
 class ControlsOff(PorchlightError):
     """Controls are off on this machine, so porchlight cannot arm, disarm or erase a USB drive. The owner can turn them on by running `porchlight controls on` in a terminal. I cannot change this."""
 

@@ -29,6 +29,8 @@ DEMO_PIN = "246810"
 CALLBACK = "immedia-blink://applinks.blink.com/signin/callback"
 
 # a 16-pixel colour gradient, made for this file; not a photograph of anything
+# not a playable film: only the first bytes of one, enough to be told from anything else
+SYNTHETIC_MP4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2" + b"\x00" * 64
 SYNTHETIC_JPEG = base64.b64decode(
     "/9j/4AAQSkZJRgABAQAASABIAAD/4QCARXhpZgAATU0AKgAAAAgABAEaAAUAAAABAAAAPgEbAAUAAAABAAAARgEo"
     "AAMAAAABAAIAAIdpAAQAAAABAAAATgAAAAAAAABIAAAAAQAAAEgAAAABAAOgAQADAAAAAQABAACgAgAEAAAAAQAA"
@@ -125,6 +127,7 @@ class MockBlink:
                    "usb_storage_used": 37, "usb_storage_full": False},
         }
         self.clips = copy.deepcopy(CLIPS)
+        self.gone: set[str] = set()  # clips still listed whose video Blink no longer holds
         self.refresh_token = DEMO_RECORD["refresh_token"]
         self.access_token: str | None = None
         self.issued = 0
@@ -231,6 +234,10 @@ class MockBlink:
             if not any(clip["thumbnail"] == path for clip in self.clips):
                 return web.json_response({"message": "no such picture"}, status=404)
             return web.Response(body=self.picture, content_type="image/jpeg")
+        if request.method == "GET" and path.endswith("/video/contents"):
+            if path in self.gone or not any(clip["media"] == path for clip in self.clips):
+                return web.json_response({"message": "no such video"}, status=404)
+            return web.Response(body=SYNTHETIC_MP4, content_type="video/mp4")
         if request.method == "DELETE" and path.endswith("/local_storage"):
             module = int(path.split("/")[-2])
             if module not in self.usb:

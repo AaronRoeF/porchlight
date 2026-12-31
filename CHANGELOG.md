@@ -17,3 +17,6 @@
 ## [2026-12-31] — v0.0.6 — clip-picture saves the still picture Blink keeps for one clip, behind the pictures switch
 - Source commit: fcc931d
 
+## [2026-12-31] — v0.0.7 — keep and clip-video save your clips' videos on your own machine, behind a videos switch
+- Source commit: 55a72d7
+

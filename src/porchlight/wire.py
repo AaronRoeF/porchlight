@@ -103,6 +103,13 @@ CLIP_PICTURE_RULES: tuple[Rule, ...] = (
     Rule("clip_picture", "GET", "rest", CLIP_PICTURE_PATH),
 )
 
+# One clip's video. Held only by `porchlight clip-video` and `porchlight keep`,
+# after the owner has turned videos on.
+CLIP_VIDEO_PATH = r"/api/v[0-9]+/accounts/[0-9]+/media/EVM-[A-Za-z0-9-]{1,120}/video/contents"
+CLIP_VIDEO_RULES: tuple[Rule, ...] = (
+    Rule("clip_video", "GET", "rest", CLIP_VIDEO_PATH),
+)
+
 # Arming and disarming a system. Held only by `porchlight arm` and `porchlight
 # disarm`, after the owner has turned controls on and confirmed the system.
 ARM_RULES: tuple[Rule, ...] = (

@@ -30,14 +30,17 @@ To try it without installing or signing in:
 | `porchlight snapshot <camera>` | Saves the latest picture Blink holds for a camera | one, or none if that picture is already saved |
 | `porchlight clips` | Lists recent clips: when, which camera, how long, what Blink saw | one |
 | `porchlight clip-picture <id>` | Saves the still picture Blink keeps for one clip | two |
+| `porchlight videos` | Says whether saving clips' videos is on. `on` and `off` change it | none |
+| `porchlight clip-video <id>` | Saves one clip's video on this machine | two |
+| `porchlight keep` | Saves every recent clip that is not on this machine yet, at most 25 in one run | one plus one for each video asked for |
 | `porchlight controls` | Says whether arming, disarming and erasing a USB drive is on. `on` and `off` change it | none |
 | `porchlight arm <system>` / `disarm <system>` | Arms or disarms one system | one or two |
 | `porchlight erase-usb <system>` | Deletes every clip on that system's USB drive | two or three |
 | `porchlight logout` | Removes the sign-in, cached status and saved pictures | none |
 | `porchlight mcp` | Serves your agent over MCP (stdio) | as the tools are called |
 
-`cameras`, `status`, `pictures`, `snapshot`, `clips`, `clip-picture` and `demo`
-take `--json`.
+`cameras`, `status`, `pictures`, `snapshot`, `clips`, `clip-picture`, `videos`,
+`clip-video`, `keep` and `demo` take `--json`.
 `cameras` and `status` take `--fresh` to skip the 60-second cache.
 
 ### Sign in
@@ -134,9 +137,35 @@ for the clip, in minutes (default 1440, a day).
 
 The picture is one frame, usually from the first moment of motion, so the
 person or thing that set the camera off may be only partly in view. The
-clip's video is never fetched: porchlight has no request for it. The
+`clip-picture` never fetches the clip's video: it holds no request for it. The
 address Blink gives for the picture is checked before use: it must be on
 Blink's own server, for your account, in the one shape porchlight knows.
+
+### Keeping your clips
+
+    porchlight videos on             # once, yourself, at a terminal
+    porchlight keep                  # every clip from the last day you do not have yet
+    porchlight keep --since 10080    # the last week
+    porchlight keep --person         # only clips Blink marked as showing a person
+    porchlight clip-video 3001       # just one
+
+`keep` saves each clip's video once, under `videos/<day>/` in porchlight's
+folder as `<time>_<camera>_<id>.mp4`, in a file only you can read. Day and
+time are UTC, as Blink gives them. Run `keep` again and it fetches only
+what is new; it stops at 25 videos in one run and says how many are left.
+A clip whose video cannot be fetched is counted and skipped, and the rest
+are still saved. Blink answers with one page of its list, at most 200 of
+the newest clips; when there are older ones in the time you asked for,
+`keep` says so. Run it more often, or with a shorter `--since`.
+`clip-video` gives back the file already here if `keep` has saved that
+clip.
+
+Videos are off until you run `porchlight videos on`; pictures on does not
+turn them on. Like the other switches it is a file, not a lock: any program
+running as you can turn it on or run `keep`. The saved clips are yours: `logout` leaves the `videos`
+folder in place and says so, and nothing deletes or thins it. Watch the
+disk yourself. The MCP server has no video tool, so a clip is not sent to
+an AI model unless your agent opens the file itself.
 
 ### Arm and disarm
 
@@ -220,6 +249,8 @@ from the MCP tools, the same facts come back as `error`, `message` and
 | `no_secret_store` | This machine has no secret store | Set `PORCHLIGHT_SECRETS=file`, or use a desktop session |
 | `needs_a_person` | The step must be typed at a terminal | Run it yourself in a terminal |
 | `pictures_off` | Saving pictures is off | Run `porchlight pictures on` yourself |
+| `videos_off` | Saving clips' videos is off | Run `porchlight videos on` yourself |
+| `cannot_save` | porchlight could not write into its `videos` folder | Look at the folder named in the message; remove a link or stray file |
 | `controls_off` | Arming and disarming is off | Run `porchlight controls on` yourself |
 | `needs_confirmation` | The system was not named a second time | Add `--confirm <system>` |
 | `unknown_system` | No system by that name | Run `porchlight status --json` |
@@ -242,7 +273,7 @@ from the MCP tools, the same facts come back as `error`, `message` and
   stored picture. The list is in
   [`src/porchlight/wire.py`](../src/porchlight/wire.py). Anything else is
   refused before a connection opens, so it cannot delete or change a
-  setting. `clips`, `clip-picture`, `arm`, `disarm` and `erase-usb` each hold a
+  setting. `clips`, `clip-picture`, `clip-video` and `keep`, `arm`, `disarm` and `erase-usb` each hold a
   request of their own.
 - **No background work.** Nothing runs unless you or your agent run it.
 - **A call limit.** At least two seconds between calls and at most 120 an

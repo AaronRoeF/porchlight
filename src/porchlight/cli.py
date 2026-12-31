@@ -131,7 +131,7 @@ def logout(store, home) -> bool:
     import shutil
 
     removed = store.delete()
-    for leftover in ("status.json", "pictures.on", "controls.on"):
+    for leftover in ("status.json", "pictures.on", "controls.on", "videos.on"):
         (home / leftover).unlink(missing_ok=True)
     pictures = home / "pictures"
     if pictures.is_symlink():
@@ -201,7 +201,11 @@ async def _run(args) -> int:
         return 0
     store = default_store(home)
     if args.command == "logout":
-        if logout(store, home):
+        removed = logout(store, home)
+        if (home / "videos").exists():
+            print(f"Clips you kept are still in {home / 'videos'}; delete that folder "
+                  "yourself if you want them gone.")
+        if removed:
             print("Removed the sign-in, cached status and saved pictures from this machine.\n"
                   "This computer may still be listed in the Blink app's account settings; "
                   "remove it there to end the session on Blink's side.")
@@ -214,7 +218,7 @@ async def _run(args) -> int:
         await serve(lambda: Station(home, record=store.load(), save_record=store.save,
                                     load_record=store.load))
         return 0
-    if args.command in ("pictures", "controls"):
+    if args.command in ("pictures", "controls", "videos"):
         station = Station(home)
         name = args.command
         if args.switch:
@@ -222,14 +226,16 @@ async def _run(args) -> int:
                 raise NeedsAPerson(
                     f"Turning {name} on or off has to be done by a person at a terminal.",
                     fix=f"Open a terminal and run `porchlight {name} on` yourself.")
-            (station.set_pictures if name == "pictures" else station.set_controls)(
-                args.switch == "on")
-        on = station.pictures_on() if name == "pictures" else station.controls_on()
+            getattr(station, f"set_{name}")(args.switch == "on")
+        on = getattr(station, f"{name}_on")()
         if args.json:
             print(json.dumps({name: "on" if on else "off"}))
         elif name == "pictures":
             print("Pictures are on: `porchlight snapshot` saves camera pictures on this machine."
                   if on else "Pictures are off. `porchlight pictures on` turns them on.")
+        elif name == "videos":
+            print("Videos are on: `porchlight clip-video` and `porchlight keep` save clips on this "
+                  "machine." if on else "Videos are off. `porchlight videos on` turns them on.")
         else:
             print("Controls are on: `porchlight arm`, `porchlight disarm` and `porchlight erase-usb` "
                   "work on this machine, for you and for any program that can run commands as you."
@@ -285,6 +291,32 @@ async def _run(args) -> int:
             result["clips"] = [clip for clip in result["clips"] if "person" in clip["detected"]]
         print(json.dumps(result, indent=2)) if args.json else print_clips(result)
         return 0
+    if args.command in ("clip-video", "keep"):
+        from .wire import CLIP_RULES, CLIP_VIDEO_RULES, READ_RULES
+
+        async with Station(home, record=store.load(), save_record=store.save, load_record=store.load,
+                           rules=READ_RULES + CLIP_RULES + CLIP_VIDEO_RULES) as station:
+            if args.command == "clip-video":
+                result = await station.clip_video(args.clip, args.since)
+            else:
+                result = await station.keep(args.since, args.person, args.limit)
+        if args.json:
+            print(json.dumps(result, indent=2))
+        elif args.command == "clip-video":
+            print(result["path"])
+            print(f"(clip {result['clip']}, {result['camera']}, {result['at']}; "
+                  f"{result['bytes']} bytes" + ("; it was already here)" if result.get("already_here") else ")"))
+        else:
+            for one in result["saved"]:
+                print(one["path"])
+            print(f"Saved {len(result['saved'])} clip(s) to {result['folder']}; "
+                  f"{result['already_here']} were already there"
+                  + (f"; {result['left']} more to fetch, run it again" if result["left"] else "")
+                  + (f"; {result['no_video']} had no video porchlight could fetch" if result["no_video"] else "") + ".")
+            if result["more"]:
+                print("Blink has older clips in that time than one list shows. Run `porchlight keep` "
+                      "with a shorter --since, and more often.")
+        return 0
     if args.command == "clip-picture":
         from .wire import CLIP_PICTURE_RULES, CLIP_RULES, READ_RULES
 
@@ -331,6 +363,9 @@ def main(argv: list[str] | None = None) -> int:
                        ("snapshot", "save the latest picture Blink holds for a camera"),
                        ("clips", "list recent clips: when, which camera, and what Blink saw"),
                        ("clip-picture", "save the still picture Blink keeps for a clip (pictures must be on)"),
+                       ("videos", "show, or turn on or off, saving clips' videos"),
+                       ("clip-video", "save one clip's video on this machine (videos must be on)"),
+                       ("keep", "save every recent clip not on this machine yet (videos must be on)"),
                        ("controls", "show, or turn on or off, arming, disarming and erasing a USB drive"),
                        ("arm", "arm a system (controls must be on)"),
                        ("disarm", "disarm a system (controls must be on)"),
@@ -342,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
             cmd.add_argument("--demo", action="store_true", help="serve invented cameras; no account")
             cmd.add_argument("--print-config", action="store_true",
                              help="print a config block for MCP clients and exit")
-        if name in ("pictures", "controls"):
+        if name in ("pictures", "controls", "videos"):
             cmd.add_argument("switch", nargs="?", choices=("on", "off"))
         if name in ("arm", "disarm", "erase-usb"):
             cmd.add_argument("system", help="a system's key, e.g. maple-house")
@@ -354,7 +389,14 @@ def main(argv: list[str] | None = None) -> int:
                              help="how far back to look (default 60, at most 10080)")
             cmd.add_argument("--person", action="store_true",
                              help="only clips Blink marked as showing a person")
-        if name == "clip-picture":
+        if name == "keep":
+            cmd.add_argument("--since", type=int, default=1440, metavar="MINUTES",
+                             help="how far back to look (default 1440, at most 10080)")
+            cmd.add_argument("--person", action="store_true",
+                             help="only clips Blink marked as showing a person")
+            cmd.add_argument("--limit", type=int, default=25, metavar="N",
+                             help="at most this many videos in one run (default and most: 25)")
+        if name in ("clip-picture", "clip-video"):
             cmd.add_argument("clip", type=int, help="a clip's id, from `porchlight clips --json`")
             cmd.add_argument("--since", type=int, default=1440, metavar="MINUTES",
                              help="how far back to look for the clip (default 1440)")

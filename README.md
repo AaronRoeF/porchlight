@@ -63,8 +63,15 @@ what Blink says it saw (for example `person`). It reads the list only. It
 does not fetch, save or delete a clip, and the MCP server has no clip tool.
 
 `clip-picture <id>` saves the one still picture Blink keeps for a clip, next
-to your other saved pictures. It needs pictures on, like `snapshot`. The
-clip's video is never fetched.
+to your other saved pictures. It needs pictures on, like `snapshot`. That
+command never fetches the clip's video.
+
+`keep` saves the videos of your recent clips on your own machine, each one
+once, so they stay yours for as long as you want them: `porchlight keep`
+after `porchlight videos on`. `clip-video <id>` saves just one. Videos are
+off until you turn them on, separately from pictures. The switch is a file,
+not a lock: once it is on, any program running as you can run `keep` and
+read what it saved.
 
 ## Give it to your agent
 
@@ -89,7 +96,8 @@ Every answer says how old it is.
   the token, look up the account's region, read the home screen, read a
   Sync Module's USB drive report, fetch a camera's stored picture. `clips`
   adds one that reads the clip list, `clip-picture` adds one that fetches a
-  clip's still picture, `arm`
+  clip's still picture, `clip-video` and `keep` add one that fetches a
+  clip's video, `arm`
   and `disarm` add the two arm and disarm requests, `erase-usb` adds one
   delete request, and nothing else holds them. `login`
   uses a second list of its own, the sign-in pages, which cannot read
