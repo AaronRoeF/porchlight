@@ -167,3 +167,21 @@ def test_command_line_clips_needs_a_sign_in(tmp_path):
     out = subprocess.run([sys.executable, "-m", "porchlight.cli", "clips", "--person", "--json"],
                          capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, env=env)
     assert out.returncode == 1 and json.loads(out.stdout)["error"] == "not_signed_in"
+
+
+def test_a_next_page_named_by_blink_is_not_more_clips(tmp_path):
+    """Blink names a next page whenever a page has any clip; only a full page means more."""
+    import asyncio
+    from porchlight.budget import Budget
+    from porchlight.mock import DEMO_RECORD, MockBlink
+    from porchlight.station import Station
+    from porchlight.wire import CLIP_RULES, READ_RULES
+
+    async def go():
+        async with MockBlink() as mock, Station(
+                tmp_path, record=dict(DEMO_RECORD), mock_base=mock.base_url,
+                budget=Budget(tmp_path, min_gap=0), rules=READ_RULES + CLIP_RULES,
+                clock=lambda: 1768068000) as st:
+            return await st.clips(600)
+    result = asyncio.run(go())
+    assert len(result["clips"]) == 3 and result["more"] is False

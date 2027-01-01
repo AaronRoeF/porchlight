@@ -32,6 +32,15 @@ _KINDS = (("cameras", "camera"), ("owls", "mini"), ("doorbells", "doorbell"))
 _THUMBNAIL = re.compile(THUMBNAIL_PATH + r"\?ts=([0-9]{1,12})&ext=[a-z0-9]{0,5}", re.ASCII)
 
 
+def _more(body: dict) -> bool:
+    """Whether Blink may hold clips beyond the page it sent. Blink names a
+    next page whenever a page has any clip, so that alone says nothing: only
+    a full page does."""
+    size = body.get("page_size")
+    size = size if type(size) is int and 0 < size <= MAX_CLIPS else MAX_CLIPS
+    return len(body["media"]) >= size
+
+
 def slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-") or "unnamed"
 
@@ -361,7 +370,7 @@ class Station:
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as error:
             raise BlinkChanged("Blink's clip list is missing fields porchlight reads.") from error
         return {"since": since, "minutes": minutes, "clips": clips,
-                "more": bool(body.get("pagination_key")) or len(body["media"]) > MAX_CLIPS,
+                "more": _more(body),
                 "budget_left_this_hour": self.budget.remaining()}
 
     def _picture_folder(self, name: str) -> Path:
@@ -540,7 +549,7 @@ class Station:
                 "already_here": len(wanted) - len(todo), "no_video": failed,
                 "left": len(todo) - tried,
                 # Blink lists one page; older clips of the time asked for may be beyond it
-                "more": bool(body.get("pagination_key")) or len(body["media"]) > MAX_CLIPS,
+                "more": _more(body),
                 "folder": str(self.home / "videos"),
                 "budget_left_this_hour": self.budget.remaining()}
 

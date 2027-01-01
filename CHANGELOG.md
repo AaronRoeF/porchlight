@@ -20,3 +20,6 @@
 ## [2026-12-31] — v0.0.7 — keep and clip-video save your clips' videos on your own machine, behind a videos switch
 - Source commit: 55a72d7
 
+## [2026-12-31] — v0.0.8 — clips and keep say more only when Blink's list page is full
+- Source commit: 705be77
+

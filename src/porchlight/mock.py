@@ -229,7 +229,10 @@ class MockBlink:
             # timestamps in one format compare as text
             found = [clip for clip in self.clips if clip["created_at"][:19] >= since[:19]]
             found.sort(key=lambda clip: clip["created_at"], reverse=True)
-            return web.json_response({"media": found, "page_size": 200, "pagination_key": None})
+            if request.query.get("pagination_key"):
+                found = []
+            return web.json_response({"media": found[:200], "page_size": 200,
+                                      "pagination_key": 7300000000000000001 if found else None})
         if request.method == "GET" and path.endswith("/thumbnail/contents"):
             if not any(clip["thumbnail"] == path for clip in self.clips):
                 return web.json_response({"message": "no such picture"}, status=404)
